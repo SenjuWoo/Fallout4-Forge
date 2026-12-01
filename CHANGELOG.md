@@ -4,6 +4,12 @@ Unreleased (documentation only, no version change): README rewritten with a cove
 real runs against an installed game (`docs/presentation/`), the tour verified end to end, installer and
 uninstaller switches and the real exit-code meanings; icon in `docs/icon.svg`.
 
+## 0.1.2 - 2026-12-01
+
+- Tool pins: PyNifly V30.3.0 -> V30.4.0 (vanilla static round trip through headless Blender 5.3 unchanged: 8
+  blocks, references resolved) and Collective Modding Toolkit 0.6.3 -> 0.6.4; asset and executable SHA-256
+  re-pinned against GitHub's digests.
+
 ## 0.1.1 - 2026-11-15
 
 - Tests in an extracted source zip ignore generated folders (the records worker's bin/ and obj/, built by the

@@ -1,6 +1,6 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.1.1 (released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Version: 0.1.2 (released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
 - Releases: v0.1.0 (commit 8d9bbfa, asset sha256 73234a3c...) and v0.1.1 (commit 8454a6d, asset
   Fallout4-Forge-0.1.1-source.zip sha256 39b31e5264c0a0a0cb98860b34b297e665ca6bd3d7bc58566d82e6fc4a3a3994).
 - Phase: PLAN.md complete (T01-T46). Installed and wired on this PC; `f4forge doctor` exit 0.
