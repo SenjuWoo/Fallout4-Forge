@@ -2064,5 +2064,92 @@ class FrameworkBuildTests(Base):
         self.assertIn("never writes", r["error"])
 
 
+class FomodPlanTests(Base):
+    """0.2.0 S06: FOMOD from a plan, and the installer engine (defaults, flags, visibility, conditional installs)."""
+
+    PLAN = {"schema": "f4forge-fomod-plan/1", "name": "T", "version": "1.0",
+            "required": [{"source": "Core/", "destination": ""}],
+            "steps": [{"name": "S1", "groups": [
+                {"name": "G1", "type": "SelectAny", "options": [
+                    {"name": "Alpha", "files": [{"source": "Opt/Alpha/", "destination": ""}], "flags": {"a": "On"}},
+                    {"name": "Beta", "type": "Recommended", "files": [{"source": "Opt/Beta/", "destination": ""}]}]},
+                {"name": "G2", "type": "SelectExactlyOne", "options": [
+                    {"name": "Low", "type": "Recommended", "flags": {"q": "low"}},
+                    {"name": "High", "flags": {"q": "high"}}]}]},
+                {"name": "S2", "visible": {"flags": {"a": "On"}}, "groups": [
+                    {"name": "G3", "type": "SelectAll", "options": [
+                        {"name": "Gamma", "files": [{"source": "Opt/Gamma/g.txt", "destination": "Docs/g.txt"}]}]}]}],
+            "conditional": [{"flags": {"q": "high"}, "files": [{"source": "Opt/HQ/", "destination": "textures"}]},
+                            {"operator": "Or", "flags": {"a": "On", "q": "high"}, "files": [{"source": "Opt/Either.ini", "destination": "Either.ini"}]}]}
+
+    def _src(self):
+        s = self.tmp / "src"
+        make_full_plugin(s / "Core" / "T.esp")
+        write(s / "Opt" / "Alpha" / "Meshes" / "a.nif", b"a")
+        write(s / "Opt" / "Beta" / "Meshes" / "b.nif", b"b")
+        write(s / "Opt" / "Gamma" / "g.txt", "g")
+        write(s / "Opt" / "HQ" / "t_d.dds", b"t")
+        write(s / "Opt" / "Either.ini", "[A]\nx=1\n")
+        return s
+
+    def test_build_and_install_paths(self):
+        plan = write(self.tmp / "plan.json", json.dumps(self.PLAN))
+        code, r = run_cli("fomod", "build", str(plan), "--source", str(self._src()), "--out", str(self.tmp / "T.zip"))
+        self.assertEqual(code, 0, r)
+        code, d = run_cli("fomod", "test-install", str(self.tmp / "T.zip"))
+        self.assertEqual(code, 0, d)
+        self.assertEqual(sorted(d["files"]), ["Meshes/b.nif", "T.esp"])  # defaults: Recommended Beta, Low; S2 hidden
+        self.assertEqual(d["decisions"][2], {"step": "S2", "skipped": "not visible"})
+        code, d = run_cli("fomod", "test-install", str(self.tmp / "T.zip"), "--choose", "alpha", "--choose", "High")
+        self.assertEqual(sorted(d["files"]), ["Docs/g.txt", "Either.ini", "Meshes/a.nif", "T.esp", "textures/t_d.dds"])
+        self.assertEqual(d["flags"], {"a": "On", "q": "high"})
+        self.assertEqual([p["name"] for p in d["inspect"]["plugins"]], ["T.esp"])
+        # the package validates as a mod zip, and a folder build is the same tree
+        code, v = run_cli("validate", str(self.tmp / "T.zip"))
+        self.assertTrue(v["fomod"])
+        code, r = run_cli("fomod", "build", str(plan), "--source", str(self._src()), "--out", str(self.tmp / "Tdir"))
+        self.assertEqual(code, 0, r)
+        self.assertTrue((self.tmp / "Tdir" / "fomod" / "ModuleConfig.xml").is_file())
+
+    def test_plan_errors_and_missing_sources(self):
+        from f4forge import fomod
+        bad = {"schema": "f4forge-fomod-plan/1", "steps": [{"name": "S", "groups": [{"name": "G", "type": "Pick", "options": []}]}],
+               "conditional": [{"flags": {}}]}
+        self.assertGreaterEqual(len(fomod.validate_plan(bad)), 4, fomod.validate_plan(bad))
+        plan = dict(self.PLAN, required=[{"source": "NotThere/", "destination": ""}])
+        p = write(self.tmp / "plan.json", json.dumps(plan))
+        code, r = run_cli("fomod", "build", str(p), "--source", str(self._src()), "--out", str(self.tmp / "X.zip"))
+        self.assertEqual(code, 2, r)
+        self.assertIn("NotThere", r["error"])
+
+    def test_engine_on_hand_written_config(self):
+        # Shapes common in published installers: nested dependencies, a fileDependency (unknowable here: unmet),
+        # a NotUsable option that a selection cannot force, and SelectAtMostOne with nothing picked.
+        from f4forge import fomod
+        from f4forge.modinspect import _FolderZip
+        root = self.tmp / "hand"
+        write(root / "fomod" / "ModuleConfig.xml", """<config><moduleName>H</moduleName>
+<installSteps order="Explicit"><installStep name="One"><optionalFileGroups order="Explicit">
+ <group name="Pick" type="SelectAtMostOne"><plugins order="Explicit">
+  <plugin name="Bad"><description/><files><file source="bad.txt" destination="bad.txt"/></files>
+   <typeDescriptor><type name="NotUsable"/></typeDescriptor></plugin>
+  <plugin name="Good"><description/><conditionFlags><flag name="g">1</flag></conditionFlags>
+   <typeDescriptor><type name="Optional"/></typeDescriptor></plugin>
+ </plugins></group></optionalFileGroups></installStep></installSteps>
+<conditionalFileInstalls><patterns>
+ <pattern><dependencies operator="And"><flagDependency flag="g" value="1"/>
+   <dependencies operator="Or"><fileDependency file="Missing.esp" state="Active"/><flagDependency flag="g" value="1"/></dependencies>
+  </dependencies><files><file source="good.txt" destination="good.txt"/></files></pattern>
+ <pattern><dependencies><fileDependency file="Missing.esp" state="Active"/></dependencies>
+  <files><file source="bad.txt" destination="never.txt"/></files></pattern>
+</patterns></conditionalFileInstalls></config>""")
+        write(root / "bad.txt", "x")
+        write(root / "good.txt", "y")
+        none = fomod.install(_FolderZip(root), [])
+        self.assertEqual(none["files"], {})
+        picked = fomod.install(_FolderZip(root), ["Bad", "Good"])
+        self.assertEqual(sorted(picked["files"]), ["good.txt"])
+
+
 if __name__ == "__main__":
     unittest.main()

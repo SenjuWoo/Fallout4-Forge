@@ -252,6 +252,27 @@ def cmd_framework(args):
     return r, (0 if r["ok"] else 1)
 
 
+def cmd_fomod(args):
+    from pathlib import Path
+
+    from . import fomod
+    from .util import load_json
+    if args.action == "test-install":
+        r = fomod.test_install(Path(args.target), args.choose, Path(args.out) if args.out else None, _game_or_none(args.game))
+        return r, (0 if r["ok"] else 1)
+    try:
+        plan = load_json(Path(args.target))
+    except (OSError, ValueError) as e:
+        raise ForgeError(f"cannot read the plan {args.target}: {e}", "a FOMOD plan is a JSON file")
+    if args.action == "check":
+        errs = fomod.validate_plan(plan)
+        return {"plan": args.target, "ok": not errs, "errors": errs, "schema": fomod.PLAN_SCHEMA}, (0 if not errs else 1)
+    if not (args.source and args.out):
+        raise ForgeError("fomod build needs --source and --out", "f4forge fomod build plan.json --source <folder> --out X.zip")
+    r = fomod.build_package(plan, Path(args.source), Path(args.out))
+    return r, (0 if r["ok"] else 1)
+
+
 def cmd_xedit(args):
     from pathlib import Path
 
@@ -1076,6 +1097,13 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("plan", help="framework plan JSON (schema f4forge-framework-plan/1)")
     s.add_argument("--out", help="Data-relative output folder (default: the current project's data/)")
     s.add_argument("--project", help="project folder (default: current folder or a parent with f4forge.json)")
+    s = add("fomod", cmd_fomod, "FOMOD installers: check <plan>, build <plan> --source --out (zip or folder), "
+            "test-install <zip|folder> [--choose option ...] (install into a sandbox and inspect the result)")
+    s.add_argument("action", choices=["check", "build", "test-install"])
+    s.add_argument("target", help="check/build: the FOMOD plan JSON; test-install: a FOMOD zip or folder")
+    s.add_argument("--source", help="build: the folder with the option folders the plan names")
+    s.add_argument("--out", help="build: output .zip or empty folder; test-install: keep the install here")
+    s.add_argument("--choose", action="append", help="test-install: an option name to pick (repeat)")
     s = add("xedit", cmd_xedit, "FO4Edit on a sandbox copy: clean <plugin> (quick auto clean: ITM/UDR; the result goes "
             "to the workspace, never back into Data or staging; dry run until --approve), dirty (LOOT's dirty list by CRC)")
     s.add_argument("action", choices=["clean", "dirty"])

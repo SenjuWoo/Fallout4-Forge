@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 
@@ -66,30 +67,290 @@ def validate_xml(zf) -> list[dict]:
     return errs
 
 
-def simulate(zf, choices: list[str] | None = None) -> dict:
-    """Files a FOMOD installer would place, for the required files plus the chosen optional plugins."""
-    names = {n.lower(): n for n in zf.namelist() if not n.endswith("/")}
-    root = _parse(zf.read(names["fomod/moduleconfig.xml"]))
-    picked = set(c.lower() for c in (choices or []))
+SAFE_NAME = re.compile(r"[^A-Za-z0-9 _.-]")
+
+
+# --- 0.2.0: FOMOD from a plan, and an installer engine (steps, groups, flags, conditional installs) ----------
+
+PLAN_SCHEMA = "f4forge-fomod-plan/1"
+GROUP_TYPES = ("SelectExactlyOne", "SelectAtMostOne", "SelectAtLeastOne", "SelectAll", "SelectAny")
+OPTION_TYPES = ("Required", "Optional", "Recommended", "NotUsable", "CouldBeUsable")
+
+
+def _files_xml(files: list[dict], indent: str) -> str:
     out = []
+    for f in files:
+        tag = "folder" if f.get("folder", str(f.get("source", "")).endswith("/")) else "file"
+        src = escape(str(f["source"]).rstrip("/").replace("/", "\\"), {'"': "&quot;"})
+        dst = escape(str(f.get("destination", "")).replace("/", "\\"), {'"': "&quot;"})
+        out.append(f'{indent}<{tag} source="{src}" destination="{dst}" priority="{int(f.get("priority", 0))}"/>')
+    return "\n".join(out)
+
+
+def _dep_xml(dep: dict, indent: str) -> str:
+    """{"operator": "And"|"Or", "flags": {"Name": "On"}} -> <dependencies> with flagDependency children."""
+    flags = "\n".join(f'{indent}  <flagDependency flag="{escape(k, {chr(34): "&quot;"})}" value="{escape(str(v), {chr(34): "&quot;"})}"/>'
+                      for k, v in (dep.get("flags") or {}).items())
+    return f'{indent}<dependencies operator="{dep.get("operator", "And")}">\n{flags}\n{indent}</dependencies>'
+
+
+def validate_plan(plan: dict) -> list[str]:
+    errs = []
+    if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
+        return [f"schema must be {PLAN_SCHEMA!r}"]
+    if not plan.get("name"):
+        errs.append("name is required")
+    for si, step in enumerate(plan.get("steps") or [], 1):
+        for gi, g in enumerate(step.get("groups") or [], 1):
+            if g.get("type") not in GROUP_TYPES:
+                errs.append(f"step {si} group {gi}: type must be one of {', '.join(GROUP_TYPES)}")
+            if not g.get("options"):
+                errs.append(f"step {si} group {gi}: no options")
+            for o in g.get("options") or []:
+                if not o.get("name"):
+                    errs.append(f"step {si} group {gi}: an option has no name")
+                if o.get("type", "Optional") not in OPTION_TYPES:
+                    errs.append(f"option {o.get('name')}: type must be one of {', '.join(OPTION_TYPES)}")
+    for ci, c in enumerate(plan.get("conditional") or [], 1):
+        if not (c.get("flags") and c.get("files")):
+            errs.append(f"conditional {ci}: needs flags and files")
+    if not (plan.get("required") or plan.get("steps")):
+        errs.append("the plan installs nothing (required or steps)")
+    return errs
+
+
+def from_plan(plan: dict) -> dict[str, bytes]:
+    """fomod/info.xml and fomod/ModuleConfig.xml (ModuleConfig 5.0) for a plan."""
+    errs = validate_plan(plan)
+    if errs:
+        from .util import ForgeError
+        raise ForgeError(f"the FOMOD plan has {len(errs)} problem(s): " + "; ".join(errs[:5]), "fix the plan")
+    q = {'"': "&quot;"}
+    info = (f'<?xml version="1.0" encoding="UTF-8"?>\n<fomod>\n  <Name>{escape(plan["name"])}</Name>\n'
+            f'  <Author>{escape(plan.get("author", ""))}</Author>\n  <Version>{escape(str(plan.get("version", "")))}</Version>\n'
+            f'  <Description>{escape(plan.get("description", ""))}</Description>\n'
+            f'  <Groups>\n    <element>Fallout 4</element>\n  </Groups>\n</fomod>\n')
+    parts = [f'<?xml version="1.0" encoding="UTF-8"?>\n<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
+             f'xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">\n  <moduleName>{escape(plan["name"])}</moduleName>']
+    if plan.get("image"):
+        parts.append(f'  <moduleImage path="{escape(plan["image"].replace("/", chr(92)), q)}"/>')
+    if plan.get("required"):
+        parts.append("  <requiredInstallFiles>\n" + _files_xml(plan["required"], "    ") + "\n  </requiredInstallFiles>")
+    if plan.get("steps"):
+        steps = []
+        for step in plan["steps"]:
+            vis = ""
+            if step.get("visible"):
+                vis = "\n      <visible>\n" + _dep_xml(step["visible"], "        ") + "\n      </visible>"
+            groups = []
+            for g in step["groups"]:
+                opts = []
+                for o in g["options"]:
+                    img = f'\n                <image path="{escape(o["image"].replace("/", chr(92)), q)}"/>' if o.get("image") else ""
+                    files = ("\n                <files>\n" + _files_xml(o["files"], "                  ") + "\n                </files>") if o.get("files") else ""
+                    flags = ("\n                <conditionFlags>\n" + "\n".join(
+                        f'                  <flag name="{escape(k, q)}">{escape(str(v))}</flag>' for k, v in o["flags"].items())
+                        + "\n                </conditionFlags>") if o.get("flags") else ""
+                    opts.append(f'              <plugin name="{escape(o["name"], q)}">\n'
+                                f'                <description>{escape(o.get("description", o["name"]))}</description>{img}{files}{flags}\n'
+                                f'                <typeDescriptor><type name="{o.get("type", "Optional")}"/></typeDescriptor>\n'
+                                f'              </plugin>')
+                groups.append(f'          <group name="{escape(g["name"], q)}" type="{g["type"]}">\n'
+                              f'            <plugins order="Explicit">\n' + "\n".join(opts) + "\n            </plugins>\n          </group>")
+            steps.append(f'    <installStep name="{escape(step["name"], q)}">{vis}\n      <optionalFileGroups order="Explicit">\n'
+                         + "\n".join(groups) + "\n      </optionalFileGroups>\n    </installStep>")
+        parts.append('  <installSteps order="Explicit">\n' + "\n".join(steps) + "\n  </installSteps>")
+    if plan.get("conditional"):
+        pats = []
+        for c in plan["conditional"]:
+            pats.append("      <pattern>\n" + _dep_xml({"operator": c.get("operator", "And"), "flags": c["flags"]}, "        ")
+                        + "\n        <files>\n" + _files_xml(c["files"], "          ") + "\n        </files>\n      </pattern>")
+        parts.append("  <conditionalFileInstalls>\n    <patterns>\n" + "\n".join(pats) + "\n    </patterns>\n  </conditionalFileInstalls>")
+    parts.append("</config>\n")
+    return {"fomod/info.xml": info.encode("utf-8"), "fomod/ModuleConfig.xml": "\n".join(parts).encode("utf-8")}
+
+
+def _deps_met(dep_el, flags: dict) -> bool:
+    if dep_el is None:
+        return True
+    op = (dep_el.get("operator") or "And").lower()
+    results = []
+    for ch in dep_el:
+        if ch.tag == "flagDependency":
+            results.append(flags.get(ch.get("flag")) == (ch.get("value") or ""))
+        elif ch.tag == "dependencies":
+            results.append(_deps_met(ch, flags))
+        else:
+            results.append(False)  # file/game/version dependencies: not knowable here, treated as unmet
+    if not results:
+        return True
+    return all(results) if op == "and" else any(results)
+
+
+def install(view, selections: list[str] | None = None) -> dict:
+    """Run a FOMOD installer over a zip-like view (namelist/read). selections name options to pick (case-insensitive);
+    a group without a picked option takes its Required/Recommended options, and a SelectExactlyOne group its first.
+    Returns the file map destination -> source in install order (later entries win) and the decisions taken."""
+    names = {n.replace("\\", "/").lower(): n for n in view.namelist() if not n.endswith("/")}
+    mc = names.get("fomod/moduleconfig.xml")
+    if not mc:
+        from .util import ForgeError
+        raise ForgeError("no fomod/ModuleConfig.xml", "this mod has no FOMOD installer")
+    root = _parse(view.read(mc))
+    picked = {c.lower() for c in (selections or [])}
+    files: dict[str, tuple[str, str]] = {}
+    flags: dict[str, str] = {}
+    decisions = []
 
     def place(el):
-        src = el.get("source", "").replace("\\", "/").rstrip("/")
-        dst = el.get("destination", "").replace("\\", "/").strip("/")
-        for low, real in names.items():
-            if el.tag == "file" and low == src.lower():
-                out.append((dst or src.rsplit("/", 1)[-1]))
-            elif el.tag == "folder" and low.startswith(src.lower() + "/"):
-                out.append(((dst + "/") if dst else "") + real[len(src) + 1:])
+        src = (el.get("source") or "").replace("\\", "/").strip("/")
+        dst = (el.get("destination") or "").replace("\\", "/").strip("/")
+        # keyed case-insensitively (a later install replaces an earlier one), shown with the archive's own case
+        if el.tag == "file":
+            real = names.get(src.lower())
+            if real:
+                shown = dst or real.replace("\\", "/").rsplit("/", 1)[-1]
+                files.pop(shown.lower(), None)
+                files[shown.lower()] = (shown, real)
+        elif el.tag == "folder":
+            pre = src.lower() + "/" if src else ""
+            for low, real in names.items():
+                if low.startswith(pre) and not low.startswith("fomod/"):
+                    shown = ((dst + "/") if dst else "") + real.replace("\\", "/")[len(pre):]
+                    files.pop(shown.lower(), None)
+                    files[shown.lower()] = (shown, real)
 
     req = root.find("requiredInstallFiles")
     for el in (req if req is not None else []):
         place(el)
-    for p in root.iter("plugin"):
-        if p.get("name", "").lower() in picked:
-            for el in p.find("files") or []:
+    steps = root.find("installSteps")
+    for step in (steps if steps is not None else []):
+        vis = step.find("visible")
+        if vis is not None and not _deps_met(vis.find("dependencies") if vis.find("dependencies") is not None else vis, flags):
+            decisions.append({"step": step.get("name"), "skipped": "not visible"})
+            continue
+        for g in step.iter("group"):
+            opts = list(g.iter("plugin"))
+            gtype = g.get("type")
+
+            def otype(p):
+                t = p.find("typeDescriptor/type")
+                return t.get("name") if t is not None else "Optional"
+            chosen = [p for p in opts if p.get("name", "").lower() in picked and otype(p) != "NotUsable"]
+            if gtype == "SelectAll":
+                chosen = opts
+            if not chosen:
+                chosen = [p for p in opts if otype(p) in ("Required", "Recommended")]
+                if not chosen and gtype in ("SelectExactlyOne", "SelectAtLeastOne") and opts:
+                    chosen = [opts[0]]
+            if gtype in ("SelectExactlyOne", "SelectAtMostOne"):
+                chosen = chosen[:1]
+            chosen += [p for p in opts if otype(p) == "Required" and p not in chosen]
+            decisions.append({"step": step.get("name"), "group": g.get("name"), "type": gtype,
+                              "chosen": [p.get("name") for p in chosen]})
+            for p in chosen:
+                for el in (p.find("files") if p.find("files") is not None else []):
+                    place(el)
+                for fl in (p.find("conditionFlags") if p.find("conditionFlags") is not None else []):
+                    flags[fl.get("name")] = (fl.text or "")
+    cfi = root.find("conditionalFileInstalls/patterns")
+    for pat in (cfi if cfi is not None else []):
+        if _deps_met(pat.find("dependencies"), flags):
+            for el in (pat.find("files") if pat.find("files") is not None else []):
                 place(el)
-    return {"files": sorted(set(out)), "count": len(set(out))}
+            decisions.append({"conditional": True, "flags": {d.get("flag"): d.get("value") for d in pat.iter("flagDependency")}})
+    return {"files": {shown: real for shown, real in files.values()}, "flags": flags, "decisions": decisions}
 
 
-SAFE_NAME = re.compile(r"[^A-Za-z0-9 _.-]")
+def simulate(zf, choices: list[str] | None = None) -> dict:
+    """The 0.1 API, now backed by the installer engine."""
+    r = install(zf, choices)
+    return {"files": sorted(r["files"]), "count": len(r["files"]), "flags": r["flags"], "decisions": r["decisions"]}
+
+
+def build_package(plan: dict, source: Path, out: Path) -> dict:
+    """The source folder plus fomod/ from the plan, as a deterministic zip (out ends in .zip) or a folder."""
+    import shutil
+    import zipfile
+    gen = from_plan(plan)
+    files = sorted((p for p in source.rglob("*") if p.is_file() and not p.relative_to(source).as_posix().lower().startswith("fomod/")),
+                   key=lambda p: p.relative_to(source).as_posix().lower())
+    missing = []
+    names = {p.relative_to(source).as_posix().lower() for p in files}
+    for el in ET.fromstring(gen["fomod/ModuleConfig.xml"]).iter():
+        if el.tag in ("file", "folder") and el.get("source"):
+            key = el.get("source").replace("\\", "/").lower().rstrip("/")
+            if not any(n == key or n.startswith(key + "/") for n in names):
+                missing.append(el.get("source"))
+    if missing:
+        from .util import ForgeError
+        raise ForgeError(f"{len(missing)} plan source(s) not in {source}: {', '.join(sorted(set(missing))[:5])}",
+                         "fix the plan paths or the source folder layout")
+    if out.suffix.lower() == ".zip":
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, data in sorted(gen.items()):
+                zi = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(zi, data)
+            for p in files:
+                zi = zipfile.ZipInfo(p.relative_to(source).as_posix(), (2020, 1, 1, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(zi, p.read_bytes())
+        with zipfile.ZipFile(out) as zf:
+            errs = validate_xml(zf)
+    else:
+        if out.exists() and any(out.iterdir()):
+            from .util import ForgeError
+            raise ForgeError(f"{out} is not empty", "pick an empty folder or a .zip path")
+        for p in files:
+            dst = out / p.relative_to(source)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst)
+        for name, data in gen.items():
+            (out / name).parent.mkdir(parents=True, exist_ok=True)
+            (out / name).write_bytes(data)
+        from .modinspect import _FolderZip
+        errs = validate_xml(_FolderZip(out))
+    return {"out": str(out), "files": len(files) + len(gen), "ok": not errs, "errors": errs}
+
+
+def test_install(target: Path, selections: list[str] | None, out: Path | None, game_root: Path | None) -> dict:
+    """Install a FOMOD (zip or folder) with the given selections into a sandbox Data folder, then inspect the result
+    the way f4forge mod inspect does. The sandbox is a temporary folder unless out is given."""
+    import shutil
+    import tempfile
+    import zipfile
+    from .modinspect import _FolderZip, inspect_folder
+    from .util import ForgeError
+    tmp = None
+    if target.is_dir():
+        view = _FolderZip(target)
+        read = lambda n: (target / n).read_bytes()  # noqa: E731
+    elif target.suffix.lower() == ".zip":
+        try:
+            zf = zipfile.ZipFile(target)
+        except zipfile.BadZipFile as e:
+            raise ForgeError(f"cannot open {target.name}: {e}", "check the archive")
+        view, read = zf, zf.read
+    else:
+        raise ForgeError(f"{target.name}: pass a FOMOD folder or .zip", "unpack .7z/.rar first, or use f4forge mod inspect")
+    r = install(view, selections)
+    dest = out or Path(tempfile.mkdtemp(prefix="f4f-fomod-"))
+    tmp = None if out else dest
+    try:
+        if out and out.exists() and any(out.iterdir()):
+            raise ForgeError(f"{out} is not empty", "pick an empty folder")
+        for dst, src in r["files"].items():
+            p = dest / dst
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(read(src))
+        report = inspect_folder(dest, game_root, source_kind="fomod-install") if r["files"] else None
+        return {"source": str(target), "selections": selections or [], "installed_files": len(r["files"]),
+                "files": sorted(r["files"])[:200], "flags": r["flags"], "decisions": r["decisions"],
+                "sandbox": str(dest) if out else None,
+                "inspect": {k: report[k] for k in ("categories", "plugins", "archives", "issues", "ok")} if report else None,
+                "ok": bool(r["files"]) and (report or {}).get("ok", False)}
+    finally:
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
