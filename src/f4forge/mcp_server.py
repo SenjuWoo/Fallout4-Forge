@@ -181,6 +181,8 @@ class Server:
         mid = msg.get("id")
         method = msg.get("method")
         params = msg.get("params") or {}
+        if not isinstance(params, dict):
+            return None if "id" not in msg else {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "params must be an object"}}
         if method is None:
             return None  # a response from the client; this server sends no requests
         is_note = "id" not in msg
@@ -220,6 +222,8 @@ class Server:
         if method == "tools/call":
             name = params.get("name", "")
             args = params.get("arguments") or {}
+            if not isinstance(args, dict):
+                return err(-32602, "arguments must be an object")
             names = {t["name"] for t in self.tool_list()}
             if name not in names:
                 return err(-32602, f"Unknown tool: {name}")

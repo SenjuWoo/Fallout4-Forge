@@ -94,10 +94,72 @@ def _dep_xml(dep: dict, indent: str) -> str:
     return f'{indent}<dependencies operator="{dep.get("operator", "And")}">\n{flags}\n{indent}</dependencies>'
 
 
+def _shape_errors(plan: dict) -> list[str]:
+    """Type checks for every value from_plan reads, so a malformed plan is a list of problems, not a crash."""
+    errs = []
+
+    def is_list_of_dicts(v):
+        return v is None or (isinstance(v, list) and all(isinstance(x, dict) for x in v))
+
+    def files(where, v):
+        if not is_list_of_dicts(v):
+            errs.append(f"{where}: files must be a list of objects")
+            return
+        for f in v or []:
+            for k in ("source", "destination"):
+                if k in f and f[k] is not None and not isinstance(f[k], str):
+                    errs.append(f"{where}: {k} must be text")
+
+    def flags(where, v):
+        if v is not None and not (isinstance(v, dict) and all(isinstance(k, str) and isinstance(x, (str, int, float, bool))
+                                                              for k, x in v.items())):
+            errs.append(f"{where}: flags must be an object of name: value")
+    for k in ("name", "author", "version", "description", "image"):
+        v = plan.get(k)
+        allowed = (str, int, float) if k == "version" else (str,)
+        if v is not None and not isinstance(v, allowed):
+            errs.append(f"{k} must be text")
+    files("required", plan.get("required"))
+    if not is_list_of_dicts(plan.get("steps")):
+        return errs + ["steps must be a list of objects"]
+    for si, step in enumerate(plan.get("steps") or [], 1):
+        if not isinstance(step.get("name", ""), str):
+            errs.append(f"step {si}: name must be text")
+        if step.get("visible") is not None and not isinstance(step["visible"], dict):
+            errs.append(f"step {si}: visible must be an object")
+        elif step.get("visible"):
+            flags(f"step {si} visible", step["visible"].get("flags"))
+        if not is_list_of_dicts(step.get("groups")):
+            errs.append(f"step {si}: groups must be a list of objects")
+            continue
+        for gi, g in enumerate(step.get("groups") or [], 1):
+            if not isinstance(g.get("name", ""), str):
+                errs.append(f"step {si} group {gi}: name must be text")
+            if not is_list_of_dicts(g.get("options")):
+                errs.append(f"step {si} group {gi}: options must be a list of objects")
+                continue
+            for o in g.get("options") or []:
+                if not isinstance(o.get("name", ""), str) or not isinstance(o.get("description", ""), str):
+                    errs.append(f"step {si} group {gi}: option name and description must be text")
+                files(f"option {o.get('name')}", o.get("files"))
+                flags(f"option {o.get('name')}", o.get("flags"))
+    if not is_list_of_dicts(plan.get("conditional")):
+        return errs + ["conditional must be a list of objects"]
+    for ci, c in enumerate(plan.get("conditional") or [], 1):
+        files(f"conditional {ci}", c.get("files"))
+        flags(f"conditional {ci}", c.get("flags"))
+        if c.get("operator") not in (None, "And", "Or"):
+            errs.append(f"conditional {ci}: operator must be And or Or")
+    return errs
+
+
 def validate_plan(plan: dict) -> list[str]:
     errs = []
     if not isinstance(plan, dict) or plan.get("schema") != PLAN_SCHEMA:
         return [f"schema must be {PLAN_SCHEMA!r}"]
+    shape = _shape_errors(plan)
+    if shape:
+        return shape
     if not plan.get("name"):
         errs.append("name is required")
     from .guards import safe_relative
@@ -223,7 +285,11 @@ def install(view, selections: list[str] | None = None) -> dict:
 
     def place(el):
         src = (el.get("source") or "").replace("\\", "/").strip("/")
-        dst = (el.get("destination") or "").replace("\\", "/").strip("/")
+        raw_dst = (el.get("destination") or "").replace("\\", "/").rstrip("/")
+        if raw_dst and safe_relative(raw_dst) is None:
+            rejected.append(raw_dst)
+            return
+        dst = raw_dst
         # keyed case-insensitively (a later install replaces an earlier one), shown with the archive's own case;
         # a destination or archive name that would leave the Data folder (absolute, drive, '..') is rejected
         def put(shown, real):

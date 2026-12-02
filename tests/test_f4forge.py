@@ -2310,5 +2310,47 @@ class ReviewFix2Tests(Base):
         self.assertTrue(any("bos" in e for e in errs) and any("mcm" in e for e in errs) and any("robco" in e for e in errs), errs)
 
 
+class ReviewFix3Tests(Base):
+    """Second review round: absolute/UNC FOMOD destinations are rejected (not re-rooted); malformed plans are
+    reported, never crash; MCP params that are not objects are invalid params."""
+
+    def test_absolute_and_unc_destinations_rejected(self):
+        import zipfile
+        z = self.tmp / "abs.zip"
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("fomod/ModuleConfig.xml", "<config><moduleName>A</moduleName><requiredInstallFiles>"
+                        "<file source=\"a.esp\" destination=\"/abs/evil.esp\"/><file source=\"a.esp\" destination=\"\\evil.esp\"/>"
+                        "<file source=\"a.esp\" destination=\"\\\\server\\share\\evil.esp\"/>"
+                        "<file source=\"a.esp\" destination=\"good.esp\"/></requiredInstallFiles></config>")
+            zf.writestr("a.esp", "x")
+        code, r = run_cli("fomod", "test-install", str(z))
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["files"], ["good.esp"])
+        self.assertEqual(len(r["rejected"]), 3, r["rejected"])
+
+    def test_malformed_plans_are_reported(self):
+        from f4forge import fomod
+        base = {"schema": fomod.PLAN_SCHEMA, "name": "T", "required": [{"source": "a"}]}
+        cases = [dict(base, steps=[None]), dict(base, steps=[{"name": "S", "groups": [5]}]),
+                 dict(base, required=5), dict(base, conditional="x"),
+                 dict(base, conditional=[{"flags": "x", "files": [{"source": "a"}]}]),
+                 dict(base, steps=[{"name": "S", "groups": [{"name": "G", "type": "SelectAny",
+                                                              "options": [{"name": 7, "flags": "on"}]}]}]),
+                 dict(base, required=[{"source": "a", "destination": 3}]), dict(base, author=5)]
+        for plan in cases:
+            errs = fomod.validate_plan(plan)
+            self.assertTrue(errs, plan)
+            p = write(self.tmp / "p.json", json.dumps(plan))
+            code, out = run_cli("fomod", "check", str(p))
+            self.assertEqual(code, 1, out)
+
+    def test_mcp_non_object_params(self):
+        from f4forge import mcp_server as M
+        srv = M.Server()
+        self.assertEqual(srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": 5})["error"]["code"], -32602)
+        r = srv.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "f4forge_facts", "arguments": [1]}})
+        self.assertEqual(r["error"]["code"], -32602)
+
+
 if __name__ == "__main__":
     unittest.main()
