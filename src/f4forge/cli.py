@@ -221,6 +221,21 @@ def cmd_vortex(args):
     return {"mod": mod.name, **vortex.lost_files(game_root, mod)}, 0
 
 
+def cmd_xedit(args):
+    from pathlib import Path
+
+    from . import xedit
+    from .game import find_game
+    game_root = find_game(args.game)[0]
+    if args.action == "dirty":
+        r = xedit.dirty(game_root)
+        return r, 0
+    if not args.plugin:
+        raise ForgeError("xedit clean needs a plugin", "f4forge xedit clean MyMod.esp --approve")
+    r = xedit.clean(args.plugin, game_root, Path(args.out) if args.out else None, args.keep, args.timeout, args.approve)
+    return r, (0 if r.get("ok", True) else 1)
+
+
 def cmd_worker(args):
     from . import records as R
     if args.action == "build":
@@ -1024,6 +1039,14 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--script", help="new QUST: attach this Papyrus script (VMAD)")
     s.add_argument("--start-enabled", action="store_true", help="new QUST: Start Game Enabled")
     s.add_argument("--project", help="project folder (default: current folder or a parent with f4forge.json)")
+    s = add("xedit", cmd_xedit, "FO4Edit on a sandbox copy: clean <plugin> (quick auto clean: ITM/UDR; the result goes "
+            "to the workspace, never back into Data or staging; dry run until --approve), dirty (LOOT's dirty list by CRC)")
+    s.add_argument("action", choices=["clean", "dirty"])
+    s.add_argument("plugin", nargs="?", help="clean: a Data plugin name or a plugin file")
+    s.add_argument("--out", help="clean: where to write the cleaned plugin (default <workspace>/_cleaned/<name>)")
+    s.add_argument("--keep", action="store_true", help="clean: keep the sandbox folder for inspection")
+    s.add_argument("--timeout", type=int, default=1800, help="clean: seconds before FO4Edit is stopped")
+    s.add_argument("--approve", action="store_true", help="clean: run it (default: show the plan)")
     s = add("mod", cmd_mod, "inspect any existing mod (folder, zip/7z/rar, or staged Vortex mod name): plugins, BA2, "
             "assets, scripts, configs validated, FOMOD, files lost to other mods (read-only)")
     s.add_argument("action", choices=["inspect"])

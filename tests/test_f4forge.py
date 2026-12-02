@@ -1942,5 +1942,73 @@ class VerifierFixTests(RedirectStateTests):
         self.assertIn("textures", out["categories"])
 
 
+XEDIT_LOG = """[00:05] Background Loader: finished
+[Undeleting and Disabling References done]  Processed Records: 22, Undeleted Records: 1, Elapsed Time: 00:00
+Removing: dn_HasMaterial_ColorOnyx [KYWD:0024A0D6]
+Removing: GRUP Top "KYWD"
+[Removing "Identical to Master" records done]  Processed Records: 22, Removed Records: 2, Elapsed Time: 00:00
+[Undeleting and Disabling References done]  Processed Records: 20, Undeleted Records: 0, Elapsed Time: 00:00
+[Removing "Identical to Master" records done]  Processed Records: 20, Removed Records: 0, Elapsed Time: 00:00
+
+LOOT Masterlist Entries
+
+  - name: 'x.esl'
+    dirty:
+      - <<: *quickClean
+        crc: 0x124D7386
+        util: 'FO4Edit'
+        itm: 2
+        udr: 1
+    clean:
+      - crc: 0x13DD3C39
+        util: 'FO4Edit v4.1.5f'
+
+[00:00] Quick Clean mode finished.
+"""
+
+
+class XEditTests(Base):
+    """0.2.0 S04: FO4Edit quick clean runs on a sandbox copy; the log and LOOT's dirty list are read correctly."""
+
+    def test_parse_log(self):
+        from f4forge import xedit
+        r = xedit.parse_log(XEDIT_LOG)
+        self.assertEqual((r["itm_removed"], r["udr_undeleted"], r["finished"]), (2, 1, True))
+        self.assertEqual(r["removed"], ["dn_HasMaterial_ColorOnyx [KYWD:0024A0D6]"])
+        self.assertEqual(r["loot"], {"itm": 2, "udr": 1, "clean_crc": "0x13DD3C39"})
+        self.assertFalse(xedit.parse_log("crashed")["finished"])
+
+    def test_sandbox_copies_target_and_links_masters(self):
+        from f4forge import xedit
+        d = self.game / "Data"
+        make_full_plugin(d / "Dirty.esp", masters=("Fallout4.esm", "DLCCoast.esm"))
+        sb, info = xedit._sandbox(d / "Dirty.esp", self.game)
+        try:
+            self.assertEqual(sorted(info["masters"]), ["DLCCoast.esm", "Fallout4.esm"])
+            self.assertEqual(os.stat(sb / "Data" / "Dirty.esp").st_nlink, 1, "the target must be a copy")
+            self.assertFalse(os.path.samefile(sb / "Data" / "Dirty.esp", d / "Dirty.esp"))
+            for m in ("Fallout4.esm", "DLCCoast.esm"):
+                self.assertTrue((sb / "Data" / m).is_file())
+            # official masters load implicitly; plugins.txt names only the rest and the target
+            self.assertEqual((sb / "plugins.txt").read_text(encoding="utf-8").split(), ["*Dirty.esp"])
+        finally:
+            shutil.rmtree(sb, ignore_errors=True)
+
+    def test_clean_dry_run_and_dirty_report(self):
+        import zlib
+        d = self.game / "Data"
+        code, plan = run_cli("xedit", "clean", "MyMod.esp")
+        self.assertEqual((code, plan["dry_run"], plan["masters"]), (0, True, ["Fallout4.esm"]))
+        from f4forge import xedit
+        crc = zlib.crc32((d / "MyMod.esp").read_bytes()) & 0xFFFFFFFF
+        ml = write(self.tmp / "masterlist.yaml", "plugins:\n"
+                   f"  - name: 'MyMod.esp'\n    dirty:\n      - crc: 0x{crc:08X}\n        util: x\n        itm: 3\n        udr: 1\n"
+                   "  - name: 'ccTest-Thing.esl'\n    clean:\n      - crc: 0x1\n        util: x\n")
+        os.environ["FALLOUT4_APPDATA"] = str(self.tmp / "appdata")
+        write(self.tmp / "appdata" / "plugins.txt", "*MyMod.esp\n")
+        r = xedit.dirty(self.game, loot_files=[ml])
+        self.assertEqual([(x["plugin"], x["itm"], x["udr"]) for x in r["dirty"]], [("MyMod.esp", 3, 1)])
+
+
 if __name__ == "__main__":
     unittest.main()
