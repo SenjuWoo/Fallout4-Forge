@@ -4,6 +4,14 @@ Unreleased (documentation only, no version change): README rewritten with a cove
 real runs against an installed game (`docs/presentation/`), the tour verified end to end, installer and
 uninstaller switches and the real exit-code meanings; icon in `docs/icon.svg`.
 
+## 0.1.4 - 2026-12-01
+
+- Caprica compiles against the full source cache again. Caprica scans import folders recursively, and the
+  cache root (passed for the flags file) pulled every unpatched cache copy past the Caprica overlay; it is no
+  longer passed to Caprica (it takes the flags file by full path). The overlay also drops `Var x = None`
+  parameter defaults, which Caprica rejects (F4SE's ScriptObject furniture events). The official compiler
+  route is unchanged.
+
 ## 0.1.3 - 2026-12-01
 
 - Installer guard for packaged-app shells: a shell started by a packaged (MSIX) desktop app can have every

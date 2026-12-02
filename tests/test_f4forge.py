@@ -995,6 +995,42 @@ class PapyrusTests(Base):
         self.assertIn("string parent_", Path(ov["path"], "B.psc").read_text())
         self.assertIn("string parent\n", (d / "B.psc").read_text(), "the shared cache keeps the real member name")
 
+    def test_caprica_overlay_drops_var_none_defaults(self):
+        # 0.1.4: Caprica rejects "Var x = None" parameter defaults (F4SE ScriptObject furniture events), which the
+        # official compiler accepts. The overlay strips the default; other parameters keep theirs.
+        from f4forge import papyrus
+        d = self.tmp / "f4se"
+        write(d / "ScriptObject.psc", "Scriptname ScriptObject Native Hidden\n"
+              "Function RegisterForFurnitureEvent(Var filter = None) native\n"
+              "Function Other(int count = 0, Var akThing = NONE, Form f = None) native\n")
+        later = self.tmp / "installed"
+        write(later / "ScriptObject.psc", "Scriptname ScriptObject Native Hidden\n")
+        ov = papyrus.caprica_overlay([d, later])
+        self.assertEqual(ov["files"], ["ScriptObject.psc"])
+        text = Path(ov["path"], "ScriptObject.psc").read_text()
+        self.assertIn("RegisterForFurnitureEvent(Var filter) native", text)
+        self.assertIn("Other(int count = 0, Var akThing, Form f = None) native", text)
+        self.assertIn("Var filter = None", (d / "ScriptObject.psc").read_text(), "the shared cache is untouched")
+
+    def test_caprica_imports_leave_out_the_cache_root(self):
+        # 0.1.4: Caprica scans every import folder recursively. The flags folder is the cache root, so listing it
+        # pulled every unpatched cache copy (installed/ObjectReference.psc with 'string parent') back in.
+        from f4forge import papyrus, tools
+        seen = []
+        flags = write(self.tmp / "cacheroot" / "F4Forge_Papyrus_Flags.flg", "")
+        src = write(self.tmp / "src" / "ForgeSmokeQuest.psc", SMOKE_PSC)
+        old_run, old_find = papyrus.run, tools.find_exe
+        papyrus.run = lambda argv, **kw: seen.append(argv) or {"ok": True, "stdout": "", "stderr": ""}
+        tools.find_exe = lambda tid: Path("Caprica.exe")
+        try:
+            papyrus.compile_scripts([src], self.tmp / "out", "caprica", [str(STUBS)], None, flags=flags)
+        finally:
+            papyrus.run, tools.find_exe = old_run, old_find
+        argv = seen[0]
+        imports = argv[argv.index("-i") + 1].split(";")
+        self.assertNotIn(str(flags.parent), imports)
+        self.assertEqual(argv[argv.index("-f") + 1], str(flags))
+
     def _compile(self, compiler):
         from f4forge import papyrus
         src = write(self.tmp / "src" / "ForgeSmokeQuest.psc", SMOKE_PSC)

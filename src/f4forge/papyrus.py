@@ -265,10 +265,17 @@ def patch_cache(base: Path) -> list[str]:
 PARENT_MEMBER = re.compile(r"^(\s*[\w:\[\]]+\s+)(parent)(\s*(?:=.*)?)$", re.I | re.M)
 
 
+# Caprica 0.3.0 rejects a None default on a Var parameter ("Cannot initialize a 'var' value with a 'None'!");
+# F4SE's ScriptObject furniture events use one. The official compiler accepts it.
+VAR_NONE_DEFAULT = re.compile(r"(\bvar\s+\w+)\s*=\s*none\b", re.I)
+
+
 def caprica_overlay(dirs: list[Path]) -> dict:
     """Caprica reads 'Parent' as a keyword, so a struct member named parent (F4SE's ObjectReference
-    ConnectPoint) stops it. A Caprica-only overlay, searched first, renames that member to parent_; the
-    official compiler never sees it. Scripts that read ConnectPoint.parent must use the official compiler."""
+    ConnectPoint) stops it, and it rejects 'Var x = None' parameter defaults (F4SE's ScriptObject). A
+    Caprica-only overlay, searched first, renames that member to parent_ and drops those defaults; the
+    official compiler never sees it. Scripts that read ConnectPoint.parent, or call those functions without
+    that argument, must use the official compiler."""
     overlay = cache_dir() / "caprica_overlay"
     if overlay.exists():
         shutil.rmtree(overlay)
@@ -280,17 +287,16 @@ def caprica_overlay(dirs: list[Path]) -> dict:
                 continue  # an earlier import already provides this script
             seen.add(rel)
             text = p.read_text(encoding="utf-8", errors="replace")
-            if "struct" not in text.lower():
-                continue
-            new = PARENT_MEMBER.sub(r"\1parent_\3", text)
+            new = PARENT_MEMBER.sub(r"\1parent_\3", text) if "struct" in text.lower() else text
+            new = VAR_NONE_DEFAULT.sub(r"\1", new)
             if new != text:
                 target = overlay / p.relative_to(d)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(new, encoding="utf-8", newline=chr(10))
                 done.append(p.relative_to(d).as_posix())
     return {"path": str(overlay), "files": done,
-            "gap": "on the Caprica route the struct member 'parent' is read as 'parent_'; scripts that use it compile "
-                   "with the official compiler only" if done else None}
+            "gap": "on the Caprica route the struct member 'parent' is read as 'parent_' and 'Var x = None' defaults "
+                   "are dropped; scripts that rely on either compile with the official compiler only" if done else None}
 
 
 def _game_pex(game_root: Path) -> list[tuple[str, Path]]:
@@ -402,7 +408,11 @@ def compile_scripts(targets: list[Path], out: Path, compiler: str = "auto", impo
         target = Path(target)
         is_dir = target.is_dir()
         src_dirs = [str(target if is_dir else target.parent)]
-        imp = ";".join(dict.fromkeys(src_dirs + imports + [flag_dir]))
+        # The official compiler finds the flags file by name in its imports, so it needs the flags folder there.
+        # Caprica takes -f as a full path and scans every import folder recursively; the flags folder is the cache
+        # root, and listing it pulls unpatched cache copies (installed/, official/) past the Caprica overlay.
+        tail = [flag_dir] if compiler == "official" else []
+        imp = ";".join(dict.fromkeys(src_dirs + imports + tail))
         if compiler == "official":
             exe = official_compiler(game_root)
             if not exe:

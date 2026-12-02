@@ -1,6 +1,6 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.1.3 (released, last good). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Version: 0.1.4 (release in progress; last good 0.1.3). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
 - Releases: v0.1.3 (commit 866b0f7, asset Fallout4-Forge-0.1.3-source.zip sha256
   73a64c743f94dd262827dda3fab6a6af078c4349b5d2a269b62fc042bd9db5e9), v0.1.0 (commit 8d9bbfa, asset sha256 73234a3c...) and v0.1.1 (commit 8454a6d, asset
   Fallout4-Forge-0.1.1-source.zip sha256 39b31e5264c0a0a0cb98860b34b297e665ca6bd3d7bc58566d82e6fc4a3a3994).
@@ -17,6 +17,10 @@ None in the plan. Open items below are for later versions or for other owners. A
   `f4forge doctor`. Log: `<HOME>\logs\f4forge.log` (forge home, see LOCAL.md).
 
 ## Done
+
+- 2026-12-01 0.1.4 Caprica fix (PLAN.md C01-C03): Caprica no longer gets the cache root as an import (its
+  recursive scan pulled unpatched copies past the overlay), and the overlay drops 'Var x = None' defaults.
+  Caprica now compiles Quest and ObjectReference smoke scripts against the full cache (5 of 5 runs).
 
 - 2026-12-01 0.1.3 packaged-app redirect repair (PLAN.md R01-R07, DECISIONS B20): the forge home written from a
   packaged desktop app's agent shell lived only in that app's LocalCache. Reinstalled from an unpackaged process,
@@ -61,10 +65,6 @@ None in the plan. Open items below are for later versions or for other owners. A
 - Agent shells started by a packaged desktop app still redirect %LOCALAPPDATA% writes: any `f4forge` run there
   writes its log into the package LocalCache. `f4forge doctor` shows it under `home.redirect`; run the forge from
   an ordinary terminal (or the desktop app's Terminal panel), or set F4FORGE_HOME outside %LOCALAPPDATA%.
-- Caprica route: compiling a script against the full cache fails on the installed ObjectReference.psc (`Parent`
-  identifier, line 1212) even though the overlay copy shadows it; same result on the pre-repair cache, so it
-  predates 0.1.3. The official compiler route is unaffected.
-
 - In-game load of forge-written DX10 archives and of the smoke-test mod: NOT RUN.
 - Creation Kit precombine/previs/facegen runs and CKPE deployment: dry runs only, NOT RUN by design.
 - Animation (HKX) and interface (SWF): knowledge-only in 0.1 (D15).
@@ -84,3 +84,4 @@ None in the plan. Open items below are for later versions or for other owners. A
   terminal shots in `docs/presentation/` from real runs (game, doctor, plan, records find, new -> records new
   -> build -> check --compile -> package -> deploy dry run, all exit 0). Suite 87 tests green.
 - 2026-12-01 0.1.3: packaged-app redirect repair and installer guard.
+- 2026-12-01 0.1.4: Caprica compiles against the full cache again.

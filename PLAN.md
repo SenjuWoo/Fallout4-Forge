@@ -193,3 +193,11 @@ started through WMI (Win32_Process.Create), which sees the real folders.
 | R05 | Verify unpackaged and without the redirected copy | complete | R04 | cmd:f4forge --help / doctor / papyrus compile / selftest | by name: help 0, doctor 0 (all sections ok, home.redirect clean), official compile 0 (one .pex), selftest 0; with the redirected copy renamed: doctor 0, compile 0, sources status 0, tools status 0, no new copy appeared; name restored |
 | R06 | Remove the redirected copy | complete | R05 | cmd:unpackaged listing of the package LocalCache | 10556 files / 458.77 MB moved to a dated backup outside AppData, then deleted; listing shows no forge folder; doctor 0 after |
 | R07 | Release 0.1.3 | complete | R06 | cmd:gh release view v0.1.3 | cmd:python tests/run_tests.py @ 866b0f7 exit=0; CI 14/14 check runs success on 866b0f7 (incl. install job); release workflow exit 0; Fallout4-Forge-0.1.3-source.zip sha256 73a64c74...db5e9 matched the .sha256 asset; extracted, Install.ps1 -SkipTools -NoAgentIntegration -NoPath (temp home, unpackaged) exit 0, launcher 0.1.3, doctor 0; alerts 0/0/0 |
+
+## 0.1.4 - Caprica against the full cache
+
+| ID | Task | Status | Depends on | Verify | Evidence |
+|---|---|---|---|---|---|
+| C01 | Find why Caprica fails on installed/ObjectReference.psc | complete | - | cmd:Caprica.exe with varied import lists | the cache root (flags folder) was the last import; Caprica scans it recursively and reached the unpatched installed/ copy (fatal 'Parent'). Without the root the next error was 'Var x = None' in ScriptObject.psc; first import wins for plain duplicates |
+| C02 | Fix with failing tests first | complete | C01 | cmd:python tests/run_tests.py | 2 new tests failed first (root in -i; overlay lacked ScriptObject), then pass; suite 97 tests |
+| C03 | Verify on the installed cache, release 0.1.4 | pending | C02 | cmd:f4forge papyrus compile --compiler caprica | unpackaged: sources build 0, overlay ObjectReference + ScriptObject, Caprica Quest smoke 5/5 ok with .pex, ObjectReference smoke 0, official 0, selftest 0 |
