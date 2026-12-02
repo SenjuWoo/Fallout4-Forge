@@ -71,3 +71,9 @@ Settled during planning (PLAN.md, D1-D15). Not reopened by the build.
   walked the records worker's bin/obj folders (built by the installer) in an extracted copy and failed two
   hygiene/line-ending tests. v0.1.0 stays as published; v0.1.1 fixes the test walker (it honours .gitignore
   without git) and is the release verified end to end.
+- B20 (0.1.3, R01-R07) A shell started by a packaged (MSIX) desktop app can report "no package"
+  (GetCurrentPackageFullName = 15700) and still have its %LOCALAPPDATA% writes redirected into the package's
+  LocalCache: the same file ID was seen at both paths from such a shell, while a process started through WMI
+  saw two different folders. The installer guard therefore decides on the effect (a probe write), with the
+  package API and a LocalCache path check as extra signals, and `-AllowRedirected` as the explicit override
+  (a gate, not a ban). The desktop app's Terminal panel measured clean.

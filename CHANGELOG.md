@@ -4,6 +4,15 @@ Unreleased (documentation only, no version change): README rewritten with a cove
 real runs against an installed game (`docs/presentation/`), the tour verified end to end, installer and
 uninstaller switches and the real exit-code meanings; icon in `docs/icon.svg`.
 
+## 0.1.3 - 2026-12-01
+
+- Installer guard for packaged-app shells: a shell started by a packaged (MSIX) desktop app can have every
+  `%LOCALAPPDATA%` write redirected into that app's LocalCache, so an install looks complete only inside that
+  app. `Install.ps1` now stops with one line before writing anything when the process is packaged, when the
+  forge home sits in a package LocalCache, or when a probe write lands there (the package API alone can report
+  "no package" while redirection is active). `-AllowRedirected` overrides. The check lives in
+  `src/f4forge/redirect.py` and `f4forge doctor` reports it under `home.redirect`.
+
 ## 0.1.2 - 2026-12-01
 
 - Tool pins: PyNifly V30.3.0 -> V30.4.0 (vanilla static round trip through headless Blender 5.3 unchanged: 8

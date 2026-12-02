@@ -177,3 +177,19 @@ M6 T23-T27a, M7 T28-T32, M8 T33-T35, M9 T36-T40, M10 T41-T46.
 - CKPE publishes under a rolling tag, so its asset name changes. It is optional and pinned by hash; a missing asset is `degraded`.
 - Private paths in a public repository. `LOCAL.md` is ignored and the hygiene test covers every tracked file.
 - Network limits during `tools sync`. Downloads are cached and resumable; `GH_TOKEN` is honoured when set.
+
+## 0.1.3 - packaged-app redirect repair
+
+Installs run from a packaged desktop app's agent shell had their forge-home writes redirected into that app's
+LocalCache; outside the app only config, logs and the worker existed. Unpackaged commands below ran in a process
+started through WMI (Win32_Process.Create), which sees the real folders.
+
+| ID | Task | Status | Depends on | Verify | Evidence |
+|---|---|---|---|---|---|
+| R01 | Classify the shell | complete | - | cmd:GetCurrentPackageFullName probe + fsutil file queryfileid on both paths | API said unpackaged (15700) in the agent shell, yet both paths gave the same file ID; WMI process: 15700 and two different trees (DECISIONS B20) |
+| R02 | Read-only diff of both sides | complete | R01 | cmd:unpackaged SHA-256 tree diff | config.json identical; worker 43/43 (real copy is the newer 2026-11-30 rebuild, 3 files differ); only in the redirected copy: launcher, downloads 13 (all 13 match tools.receipt.json), index 4, reports 4, papyrus 10489 (incl. a 49-file Champollion sample in decompiled/ and pex/), a 55 KB log |
+| R03 | Packaged-process guard, test first | complete | R02 | cmd:python tests/run_tests.py | 8 RedirectGuardTests failed first (module missing), then pass; Install.ps1 from the agent shell: one line, exit 2, nothing written; WMI process and Terminal panel: clean |
+| R04 | Reinstall unpackaged, restore irreplaceables | complete | R03 | cmd:Install.ps1 (unpackaged) | exit 0: tests 95 OK, launcher, user PATH entry, worker, 6 skill copies, doctor 0; papyrus sources build rc 0 (official route, 10258 official files), index rc 0 (467593 records, 554 plugins); restored without overwrite: 13 downloads (receipt-verified), 4 reports, Champollion sample, old log as logs/f4forge.redirected-copy.log |
+| R05 | Verify unpackaged and without the redirected copy | complete | R04 | cmd:f4forge --help / doctor / papyrus compile / selftest | by name: help 0, doctor 0 (all sections ok, home.redirect clean), official compile 0 (one .pex), selftest 0; with the redirected copy renamed: doctor 0, compile 0, sources status 0, tools status 0, no new copy appeared; name restored |
+| R06 | Remove the redirected copy | complete | R05 | cmd:unpackaged listing of the package LocalCache | 10556 files / 458.77 MB moved to a dated backup outside AppData, then deleted; listing shows no forge folder; doctor 0 after |
+| R07 | Release 0.1.3 | pending | R06 | cmd:gh run list / gh release view v0.1.3 | see STATE.md |

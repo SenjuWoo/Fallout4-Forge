@@ -6,7 +6,8 @@ param(
   [switch]$SkipTests,
   [switch]$NoAgentIntegration,
   [switch]$NoPath,
-  [switch]$DryRun
+  [switch]$DryRun,
+  [switch]$AllowRedirected
 )
 # Fallout 4 Forge installer. The checkout is the install: a .venv here, a launcher under the forge home,
 # one user PATH entry, the agent skill copied into the AI tools that exist. Running it again converges.
@@ -30,6 +31,26 @@ $skillHomes = @(
 ) | Where-Object { Test-Path $_ }
 
 function Step($text) { Write-Host "== $text" }
+
+# Packaged-app guard, before anything is written. A shell started by a packaged (MSIX) app can have every
+# %LOCALAPPDATA% write redirected into that app's LocalCache, where no other program sees it. The check lives in
+# src\f4forge\redirect.py (standard library only) so the installer and the test suite share one implementation.
+$guardPy = Get-Command python -ErrorAction SilentlyContinue
+if ($guardPy) {
+  # Windows PowerShell 5.1 turns native stderr into an error record under 'Stop'; read it as plain text.
+  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $guardOut = & $guardPy.Source -I (Join-Path $root 'src\f4forge\redirect.py') 2>&1 | ForEach-Object { "$_" }
+  $guardRc = $LASTEXITCODE
+  $ErrorActionPreference = $eap
+  if ($guardRc -eq 2) {
+    $line = ($guardOut -join ' ').Trim()
+    if (-not $AllowRedirected) {
+      [Console]::Error.WriteLine("Fallout 4 Forge install stopped: $line")
+      exit 2
+    }
+    Write-Warning "continuing under -AllowRedirected: $line"
+  }
+}
 
 Step 'Fallout 4 Forge install'
 Write-Host "checkout:   $root"

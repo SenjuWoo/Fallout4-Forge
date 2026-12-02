@@ -1,6 +1,6 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.1.2 (released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Version: 0.1.3 (release in progress; last good 0.1.2). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
 - Releases: v0.1.0 (commit 8d9bbfa, asset sha256 73234a3c...) and v0.1.1 (commit 8454a6d, asset
   Fallout4-Forge-0.1.1-source.zip sha256 39b31e5264c0a0a0cb98860b34b297e665ca6bd3d7bc58566d82e6fc4a3a3994).
 - Phase: PLAN.md complete (T01-T46). Installed and wired on this PC; `f4forge doctor` exit 0.
@@ -10,7 +10,18 @@
 None in the plan. Open items below are for later versions or for other owners. A new session starts with
 `f4forge doctor`, `f4forge game` (runtime must read 1.11.240.0) and this file.
 
+## Build / run
+
+- Install or update: `Install.ps1` from an ordinary terminal; gate: `python tests/run_tests.py`, `f4forge selftest`,
+  `f4forge doctor`. Log: `<HOME>\logs\f4forge.log` (forge home, see LOCAL.md).
+
 ## Done
+
+- 2026-12-01 0.1.3 packaged-app redirect repair (PLAN.md R01-R07, DECISIONS B20): the forge home written from a
+  packaged desktop app's agent shell lived only in that app's LocalCache. Reinstalled from an unpackaged process,
+  papyrus cache and index rebuilt, irreplaceable items restored (13 receipt-verified downloads, 4 reports, the
+  Champollion sample, the old log), redirected copy proven unneeded (renamed: doctor and compile still 0), then
+  moved out and deleted. Install.ps1 now stops with one line before writing when it runs redirected.
 
 - 2026-11-15 Planning (PLAN.md, LOCAL.md, WORKSPACE_OWNERSHIP.md).
 - 2026-11-15 M0-M1: CLI contract, game discovery, doctor, knowledge, routing.
@@ -46,6 +57,13 @@ None in the plan. Open items below are for later versions or for other owners. A
 
 ## Gaps and open items
 
+- Agent shells started by a packaged desktop app still redirect %LOCALAPPDATA% writes: any `f4forge` run there
+  writes its log into the package LocalCache. `f4forge doctor` shows it under `home.redirect`; run the forge from
+  an ordinary terminal (or the desktop app's Terminal panel), or set F4FORGE_HOME outside %LOCALAPPDATA%.
+- Caprica route: compiling a script against the full cache fails on the installed ObjectReference.psc (`Parent`
+  identifier, line 1212) even though the overlay copy shadows it; same result on the pre-repair cache, so it
+  predates 0.1.3. The official compiler route is unaffected.
+
 - In-game load of forge-written DX10 archives and of the smoke-test mod: NOT RUN.
 - Creation Kit precombine/previs/facegen runs and CKPE deployment: dry runs only, NOT RUN by design.
 - Animation (HKX) and interface (SWF): knowledge-only in 0.1 (D15).
@@ -57,9 +75,11 @@ None in the plan. Open items below are for later versions or for other owners. A
 
 ## Log
 
+
 - 2026-11-15 plan written; Creation Kit installed by the owner; plan revised for the Creation Kit tier.
 - 2026-11-15 M0-M9 built and committed; owner asked for the whole plan in one run (DECISIONS B9).
 - 2026-11-15 published; v0.1.0 released, v0.1.1 released and verified (DECISIONS B19).
 - 2026-11-25 presentation pass (docs only, no version change): README rewritten, `docs/icon.svg`, cover and
   terminal shots in `docs/presentation/` from real runs (game, doctor, plan, records find, new -> records new
   -> build -> check --compile -> package -> deploy dry run, all exit 0). Suite 87 tests green.
+- 2026-12-01 0.1.3: packaged-app redirect repair and installer guard.

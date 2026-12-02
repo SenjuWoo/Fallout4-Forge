@@ -40,10 +40,16 @@ Archive2, voice tools), the .NET 9+ SDK (records worker), Blender (meshes), xmak
    into the AI tools it finds, and syncs the pinned tools into the tools folder.
 3. Open a new terminal and run `f4forge doctor`.
 
-Installer switches: `-SkipTools`, `-SkipTests`, `-NoAgentIntegration`, `-NoPath`, `-DryRun`. Running it again
+Installer switches: `-SkipTools`, `-SkipTests`, `-NoAgentIntegration`, `-NoPath`, `-DryRun`, `-AllowRedirected`. Running it again
 converges and acts as the updater. `Uninstall.ps1` removes the launcher, the PATH entry and the skill copies
 (`-KeepSkill` keeps them, `-RemoveHome` also removes the forge home); the checkout, its `.venv` and the tools folder
 stay. Without installing, `f4forge.cmd` runs the forge from the checkout.
+
+Run the installer from an ordinary terminal (Start menu, Windows Terminal, or the Claude desktop app's
+Terminal panel). A shell started by a packaged desktop app can have its `%LOCALAPPDATA%` writes redirected into
+that app's private cache, where no other program sees them; the installer detects this before it writes
+anything and stops with one line (`-AllowRedirected` overrides it). `f4forge doctor` reports the same check
+under `home.redirect`.
 
 ## A two-minute tour
 

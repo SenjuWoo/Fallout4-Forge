@@ -1479,5 +1479,80 @@ class HygieneTests(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class RedirectGuardTests(unittest.TestCase):
+    """0.1.3: an installer started from a packaged (MSIX) app's shell has its %LOCALAPPDATA% writes redirected
+    into the package's LocalCache. The guard must notice by API, by path and by effect (a probe write), and the
+    installer must stop with one line before it writes anything."""
+
+    def setUp(self):
+        from f4forge import redirect
+        self.r = redirect
+        self.tmp = Path(tempfile.mkdtemp(prefix="f4forge-redir-"))
+        self.lad = self.tmp / "Local"
+        (self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local").mkdir(parents=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_clean_process_passes(self):
+        reasons = self.r.evaluate(package_rc=self.r.APPMODEL_NO_PACKAGE, home=self.lad / "Fallout4Forge",
+                                  local_appdata=self.lad, probe_hit=None)
+        self.assertEqual(reasons, [])
+
+    def test_packaged_api_is_caught(self):
+        reasons = self.r.evaluate(package_rc=122, home=self.lad / "Fallout4Forge", local_appdata=self.lad, probe_hit=None)
+        self.assertEqual([x["kind"] for x in reasons], ["packaged"])
+
+    def test_home_under_localcache_is_caught(self):
+        home_ = self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local" / "Fallout4Forge"
+        reasons = self.r.evaluate(package_rc=self.r.APPMODEL_NO_PACKAGE, home=home_, local_appdata=self.lad, probe_hit=None)
+        self.assertEqual([x["kind"] for x in reasons], ["home_in_localcache"])
+
+    def test_probe_sees_redirected_write(self):
+        # Simulate file system virtualization: a directory made under LOCALAPPDATA also appears in LocalCache.
+        mirror = self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local"
+
+        def virtual_mkdir(p: Path):
+            p.mkdir()
+            (mirror / p.name).mkdir()
+        hit = self.r.probe(self.lad, mkdir=virtual_mkdir)
+        self.assertEqual(hit, "Some.App_abc")
+        self.assertEqual([p.name for p in self.lad.iterdir()], ["Packages"])  # probe cleans up after itself
+
+    def test_probe_clean_and_missing_root(self):
+        self.assertIsNone(self.r.probe(self.lad))
+        self.assertIsNone(self.r.probe(self.tmp / "absent"))
+
+    def test_probe_hit_reason_and_message(self):
+        reasons = self.r.evaluate(package_rc=self.r.APPMODEL_NO_PACKAGE, home=self.lad / "Fallout4Forge",
+                                  local_appdata=self.lad, probe_hit="Some.App_abc")
+        self.assertEqual([x["kind"] for x in reasons], ["write_redirected"])
+        self.assertIn("run this installer from a terminal the Claude desktop app did not start", self.r.MESSAGE)
+
+    def test_script_exit_codes(self):
+        env = dict(os.environ, F4FORGE_HOME=str(self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local" / "F4F"),
+                   LOCALAPPDATA=str(self.lad))
+        p = subprocess.run([sys.executable, "-I", str(ROOT / "src" / "f4forge" / "redirect.py")], env=env,
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(len(p.stderr.strip().splitlines()), 1)
+        self.assertIn("did not start", p.stderr)
+        self.assertFalse((self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local" / "F4F").exists())
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell installer test")
+    def test_installer_stops_before_writing(self):
+        home_ = self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local" / "Fallout4Forge"
+        env = dict(os.environ, F4FORGE_HOME=str(home_), LOCALAPPDATA=str(self.lad))
+        p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "Install.ps1"),
+                            "-SkipTests", "-SkipTools", "-NoAgentIntegration", "-NoPath"],
+                           env=env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        lines = [x for x in (p.stdout + p.stderr).splitlines() if x.strip() and not x.startswith("==")]
+        self.assertEqual(len(lines), 1, lines)  # one clear line, no PowerShell error record
+        self.assertIn("run this installer from a terminal the Claude desktop app did not start", lines[0])
+        self.assertFalse(home_.exists())
+        self.assertNotIn("== virtual environment", p.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
