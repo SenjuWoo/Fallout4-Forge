@@ -523,13 +523,15 @@ ROUTE_FIXTURES = [
     ("the game crashes on load, read the crash log", "crash-triage"),
     ("check which mods conflict with mine and overwrite records", "conflict-check"),
     ("package my mod as a FOMOD zip and publish on Nexus", "package-publish"),
+    ("make a compatibility patch for an existing mod I have in vortex", "edit-existing-mod"),
+    ("clean the dirty ITM records out of this plugin", "clean-plugin"),
 ]
 
 
 class RoutingTests(Base):
     def test_every_route_has_a_fixture(self):
         ids = {r["id"] for r in knowledge.load("routes.json")["routes"]}
-        self.assertEqual(len(ids), 24)
+        self.assertEqual(len(ids), 26)
         self.assertEqual(ids, {e for _, e in ROUTE_FIXTURES})
 
     def test_fixtures_map_to_expected_route(self):

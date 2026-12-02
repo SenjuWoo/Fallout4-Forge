@@ -76,10 +76,14 @@ f4forge deploy            # dry run; add --approve to copy into the game
 |---|---|
 | Health and routing | `doctor`, `game`, `plan "<request>"`, `knowledge <topic>`, `facts`, `capabilities`, `selftest` |
 | Projects | `new <Name> --kind ...`, `templates`, `build`, `check [--compile]`, `package`, `validate`, `deploy`, `undeploy`, `bump` |
-| Plugins and records | `plugin inspect\|esl-check\|export\|build`, `records find\|show\|override\|new\|conflicts\|validate`, `loadorder`, `index`, `conflicts` |
+| Plugins and records | `plugin inspect\|esl-check\|export\|build`, `records find\|show\|override\|new\|conflicts\|validate`, `records patch <plan>` (set fields, add/remove keywords or leveled entries, new records), `records merge-leveled` (Wrye Bash-style leveled-list merge), `loadorder`, `index`, `conflicts` |
+| Existing mods | `mod inspect <folder\|zip\|7z\|rar\|staged mod>` (plugins, BA2, assets, scripts, configs validated, FOMOD, files lost to other mods), `vortex status\|mods\|owner\|lost` |
+| Cleaning | `xedit dirty` (LOOT's dirty list by CRC), `xedit clean <plugin> --approve` (FO4Edit quick auto clean on a sandbox copy; the result goes to the workspace) |
 | Papyrus | `papyrus sources build`, `papyrus compile` (official compiler or Caprica), `papyrus decompile`, `papyrus pex` |
 | Archives and assets | `ba2 list\|extract\|verify\|pack`, `tex inspect\|convert`, `material show\|build\|verify`, `nif info\|refs`, `mesh import\|export\|roundtrip`, `audio voice\|encode\|lip\|fuz\|unfuz` |
-| Frameworks | `mcm`, `validate-config` (RobCo Patcher, Base Object Swapper, LooksMenu, BodySlide, INI), `native new\|build\|check` (CommonLibF4) |
+| Frameworks | `framework build <plan>` (RobCo Patcher INIs, Base Object Swapper `_SWAP.ini`, MCM menus), `mcm`, `validate-config` (RobCo Patcher, Base Object Swapper, LooksMenu, BodySlide, INI), `native new\|build\|check` (CommonLibF4) |
+| FOMOD | `fomod check\|build <plan>` (steps, groups, flags, conditional installs), `fomod test-install <zip> --choose <option>` (installs into a sandbox and inspects the result) |
+| MCP | `mcp` (stdio server: one tool per command, or `--surface compact`), `mcp config` (client entries), `mcp tools` |
 | Creation Kit | `ck info\|precombine\|previs\|facegen\|ckpe-install` (dry run until `--approve`) |
 | Logs and Nexus | `logs`, `explain "<error>"`, `nexus mod <id>`, `nexus find <name>`, `nexus page` |
 | Tools, worker, settings | `tools status`, `tools sync --approve`, `worker build`, `config --set key=value` |
@@ -117,11 +121,15 @@ Windows and Linux for Python 3.10, 3.13 and 3.14, scaffolds every project kind a
 worker, compiles Papyrus with Caprica against stubs, builds the CommonLibF4 template, and installs twice (the second run must converge)
 and uninstalls. Releases are `git archive` of a commit whose CI is green, built twice to prove identical bytes.
 
-## Known gaps in 0.1
+## Known gaps
 
 - Animation (HKX) and interface (SWF) are knowledge-only.
 - Voice generation and precombine/previs runs need the Creation Kit.
 - Archives written by the forge pass static and cross-tool checks; in-game loading is not tested by the forge.
+- FO4Edit 4.1.5f has no command-line script switch, so FO4Edit Pascal scripts are not run; scripted record edits
+  go through `records patch`.
+- Leveled-list merging reads Bash tags from plugin headers, Data/BashTags, Wrye Bash's taglist and the LOOT
+  lists; tags set only inside Wrye Bash's settings are not visible (pass them with `--relev`/`--delev`).
 
 ## Licence
 

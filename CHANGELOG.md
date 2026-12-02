@@ -4,6 +4,32 @@ Unreleased (documentation only, no version change): README rewritten with a cove
 real runs against an installed game (`docs/presentation/`), the tour verified end to end, installer and
 uninstaller switches and the real exit-code meanings; icon in `docs/icon.svg`.
 
+## 0.2.0 - 2026-12-01
+
+Make, edit and patch any mod.
+
+- `mod inspect` reads any existing mod - a folder, a zip/7z/rar, or a staged Vortex mod by name - and reports its
+  plugins (masters, records, missing masters), BA2 archives, assets by kind, scripts, F4SE DLLs, framework configs
+  run through the validators, FOMOD steps (option folders included), and the files another mod deployed instead.
+- `vortex status|mods|owner|lost` reads Vortex's deployment manifests (read only).
+- `records patch <plan>` applies a plan of overrides, new records and edits: set fields by the names Spriggit YAML
+  uses, add or remove keywords and leveled-list entries; validated before and after. `records merge-leveled`
+  writes one record per contested leveled list with Wrye Bash semantics; on the author's load order it matched an
+  existing Bashed Patch on 156 of 158 shared lists.
+- `xedit clean` runs FO4Edit's quick auto clean on a sandbox copy (masters hardlinked, target copied, source and
+  masters checked unchanged) and writes the cleaned plugin to the workspace; `xedit dirty` lists active plugins the
+  LOOT masterlist calls dirty, by CRC.
+- `framework build` writes RobCo Patcher INIs, Base Object Swapper `_SWAP.ini` files and MCM menus from one plan.
+- `fomod check|build|test-install`: FOMOD installers from a plan and an installer engine (steps, group types,
+  flags, visibility, conditional installs) that installs into a sandbox and inspects the result.
+- `mcp`: an MCP server over stdio for every command (2024-11-05 to 2025-11-25 handshake and the 2026-07-28
+  stateless protocol), `mcp config` prints client entries.
+- Forge-home writers probe the home itself and stop with one line in a process whose writes would be redirected
+  into a packaged app's cache; the invocation log is skipped there.
+- Fixes: `records find --index --type` filtered after the limit; a restricted `--plugins` list now pulls in the
+  masters of the plugins it names.
+- Records worker 0.2.0 (verbs `patch`, `merge-leveled`).
+
 ## 0.1.4 - 2026-12-01
 
 - Caprica compiles against the full source cache again. Caprica scans import folders recursively, and the

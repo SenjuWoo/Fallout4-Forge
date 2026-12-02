@@ -1,11 +1,11 @@
 ---
 name: fallout4-forge
-description: Make, check, package and ship Fallout 4 mods with the f4forge CLI - plugins and records, Papyrus, F4SE native plugins, BA2 archives, textures, BGSM materials, NIF meshes, voice files, MCM menus, RobCo Patcher, Base Object Swapper, LooksMenu, BodySlide, FOMOD, Nexus pages, crash logs. Use for any Fallout 4 modding request.
+description: Make, edit, patch, check, package and ship Fallout 4 mods with the f4forge CLI or its MCP server - plugins and records (patch plans, leveled-list merge), existing-mod and Vortex inspection, FO4Edit cleaning, Papyrus, F4SE native plugins, BA2 archives, textures, BGSM materials, NIF meshes, voice files, MCM menus, RobCo Patcher, Base Object Swapper, LooksMenu, BodySlide, FOMOD, Nexus pages, crash logs. Use for any Fallout 4 modding request.
 ---
 
 # Fallout 4 Forge
 
-Version: 0.1.4
+Version: 0.2.0
 
 Every command prints JSON. Exit 0 ok, 1 findings, 2 named failure (read `fix`), 3 forge bug.
 
@@ -26,9 +26,25 @@ Every command prints JSON. Exit 0 ok, 1 findings, 2 named failure (read `fix`), 
 - Frameworks: `mcm <folder>`, `validate-config <ini|json|xml>`, `native new|build`.
 - Look things up: `nexus mod <id>`, `nexus find <name>`, `loadorder`, `conflicts`, `logs`, `explain "<error>"`, `game`.
 
+## Edit or patch existing mods
+
+- `f4forge mod inspect <folder|archive|staged mod>` - contents, configs validated, FOMOD steps, files it lost.
+- `f4forge vortex owner <Data path>` / `vortex lost <mod>` - who deployed a file; what another mod won.
+- `f4forge records patch plan.json --target Patch.esp` - plan schema `f4forge-records-patch/1`: ops `override|new|edit`
+  with `set` (field paths = keys of `f4forge plugin export` YAML), `add`/`remove` (keywords, or leveled entries
+  `{"Level":1,"Reference":"<FormKey>","Count":1}`); `--check` validates only.
+- `f4forge records merge-leveled --target Merged.esp --exclude "Bashed Patch, 0.esp"` - Wrye Bash semantics
+  (Relev/Delev from headers, BashTags, Wrye taglist, LOOT; `--relev/--delev <plugin>`, `--mode all`).
+- `f4forge xedit dirty`, `xedit clean <plugin> --approve` - FO4Edit quick clean on a sandbox copy into the workspace.
+- `f4forge framework build plan.json` - RobCo Patcher, Base Object Swapper and MCM files from one plan.
+- `f4forge fomod build plan.json --source <folder> --out X.zip`, `fomod test-install X.zip --choose <option>`.
+- MCP: `f4forge mcp` (stdio), `f4forge mcp config` for client entries.
+
 ## Boundaries
 
-- The game folder, Data, Vortex/MO2 staging, saves and INIs are read-only inputs.
+- The game folder, Data, Vortex/MO2 staging, saves and INIs are read-only inputs. Vortex hardlinks Data to staging:
+  an edit in either changes both, so patches, cleaned copies and builds go to a project or the workspace.
+- Install from an ordinary terminal: a packaged desktop app's shell may redirect %LOCALAPPDATA% (the forge stops).
 - Only `f4forge deploy` and `f4forge ck ...` write into the game, each a dry run until `--approve`, with a receipt.
 - Never edit Fallout4.esm or DLC masters. Never ship PLAN/STATE/CHANGELOG, f4forge.json or script sources outside Scripts/Source.
 - Tools come from `tools.lock.json` (`f4forge tools status|sync`); nothing is installed globally.
@@ -37,4 +53,4 @@ Every command prints JSON. Exit 0 ok, 1 findings, 2 named failure (read `fix`), 
 
 Report the tier reached: static (check), compile, package; load and gameplay are NOT RUN until someone tests in game.
 Facts carry tiers: installed (read here), primary (official source with commit), secondary, unverified (never enforced).
-Animation (HKX) and interface (SWF) are knowledge-only in 0.1; voice and previs need the Creation Kit tier.
+Animation (HKX) and interface (SWF) are knowledge-only; voice and previs need the Creation Kit tier.

@@ -1,6 +1,6 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.1.4 (released, last good). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Version: 0.2.0 (release in progress; last good 0.1.4). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
 - Releases: v0.1.4 (commit 30ac32c, asset Fallout4-Forge-0.1.4-source.zip sha256
   4d25cfd267e6b2fbbf5abb54617f5009b1e3173fe49200fb8b4d079e37ac9947), v0.1.3 (commit 866b0f7, asset Fallout4-Forge-0.1.3-source.zip sha256
   73a64c743f94dd262827dda3fab6a6af078c4349b5d2a269b62fc042bd9db5e9), v0.1.0 (commit 8d9bbfa, asset sha256 73234a3c...) and v0.1.1 (commit 8454a6d, asset
@@ -18,6 +18,12 @@ None in the plan. Open items below are for later versions or for other owners. A
   `f4forge doctor`. Log: `<HOME>\logs\f4forge.log` (forge home, see LOCAL.md).
 
 ## Done
+
+- 2026-12-01 0.2.0 make/edit/patch any mod (PLAN.md S01-S08): redirect-safe forge-home writes; mod inspect and
+  vortex (sweep over all 482 staged mods, 0 crashes); records patch plans and Wrye-style merge-leveled (156/158
+  lists equal to the owner's Bashed Patch); FO4Edit quick clean in a sandbox (ITM counts equal LOOT's on 3
+  plugins); framework build (RobCo, BOS, MCM); FOMOD plans, build and test-install; MCP server (2025 handshake and
+  2026-07-28 stateless protocol).
 
 - 2026-12-01 0.1.4 Caprica fix (PLAN.md C01-C03): Caprica no longer gets the cache root as an import (its
   recursive scan pulled unpatched copies past the overlay), and the overlay drops 'Var x = None' defaults.
@@ -63,6 +69,10 @@ None in the plan. Open items below are for later versions or for other owners. A
 
 ## Gaps and open items
 
+- 0.2.0: a third-party FOMOD is not exercised (none on this PC; Vortex deletes installers after use); the MCP server
+  spawned by a desktop client is not measured (no provider config was changed; docs/BUNDLE-ROW.md has the profile
+  row for the bundle owner); FO4Edit scripts are not runnable (4.1.5f has no command-line script switch).
+
 - Agent shells started by a packaged desktop app still redirect %LOCALAPPDATA% writes: any `f4forge` run there
   writes its log into the package LocalCache. `f4forge doctor` shows it under `home.redirect`; run the forge from
   an ordinary terminal (or the desktop app's Terminal panel), or set F4FORGE_HOME outside %LOCALAPPDATA%.
@@ -86,3 +96,4 @@ None in the plan. Open items below are for later versions or for other owners. A
   -> build -> check --compile -> package -> deploy dry run, all exit 0). Suite 87 tests green.
 - 2026-12-01 0.1.3: packaged-app redirect repair and installer guard.
 - 2026-12-01 0.1.4: Caprica compiles against the full cache again.
+- 2026-12-01 0.2.0: make, edit and patch any mod (S01-S08).
