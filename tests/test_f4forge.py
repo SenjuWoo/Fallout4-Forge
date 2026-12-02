@@ -2151,5 +2151,77 @@ class FomodPlanTests(Base):
         self.assertEqual(sorted(picked["files"]), ["good.txt"])
 
 
+class McpServerTests(Base):
+    """0.2.0 S07: MCP over stdio, tools generated from the parser, 2025 handshake and 2026 stateless requests."""
+
+    def test_tools_from_parser(self):
+        from f4forge import cli as C
+        from f4forge import mcp_server as M
+        ts = M.tools()
+        names = {t["name"] for t in ts}
+        cmds = set(M._commands(C.parser())) - M.SKIP
+        self.assertEqual(names, {"f4forge_" + c.replace("-", "_") for c in cmds})
+        by = {t["name"]: t for t in ts}
+        self.assertTrue(by["f4forge_doctor"]["annotations"]["readOnlyHint"])
+        self.assertTrue(by["f4forge_deploy"]["annotations"]["destructiveHint"])
+        self.assertFalse(by["f4forge_records"]["annotations"]["destructiveHint"])
+        rec = by["f4forge_records"]["inputSchema"]
+        self.assertIn("merge-leveled", rec["properties"]["action"]["enum"])
+        self.assertEqual(rec["properties"]["exclude"]["type"], "array")
+        self.assertEqual(rec["required"], ["action"])
+        self.assertEqual(len(M.tools("compact")), 2)
+
+    def test_argv_mapping(self):
+        from f4forge import mcp_server as M
+        argv = M.argv_for("records", {"action": "merge-leveled", "target": "X.esp", "exclude": ["Bashed Patch, 0.esp", "Y.esp"],
+                                      "no_validate": True, "limit": 5})
+        self.assertEqual(argv[:2], ["records", "merge-leveled"])
+        self.assertEqual(argv.count("--exclude"), 2)
+        self.assertIn("--no-validate", argv)
+        self.assertEqual(argv[argv.index("--limit") + 1], "5")
+        with self.assertRaises(ValueError):
+            M.argv_for("records", {"action": "find", "bogus": 1})
+
+    def test_protocol_in_process(self):
+        from f4forge import mcp_server as M
+        srv = M.Server()
+        init = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                           "params": {"protocolVersion": "2024-11-05", "capabilities": {}}})
+        self.assertEqual(init["result"]["protocolVersion"], "2024-11-05")
+        newest = srv.handle({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2099-01-01"}})
+        self.assertEqual(newest["result"]["protocolVersion"], M.LEGACY_VERSIONS[0])
+        self.assertIsNone(srv.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+        meta = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}
+        disc = srv.handle({"jsonrpc": "2.0", "id": 3, "method": "server/discover", "params": meta})
+        self.assertIn("2026-07-28", disc["result"]["supportedVersions"])
+        lst = srv.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": meta})
+        self.assertEqual(lst["result"]["resultType"], "complete")
+        bad = srv.handle({"jsonrpc": "2.0", "id": 5, "method": "tools/list",
+                          "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}}})
+        self.assertEqual(bad["error"]["code"], -32022)
+        self.assertEqual(srv.handle({"jsonrpc": "2.0", "id": 6, "method": "nope"})["error"]["code"], -32601)
+        unk = srv.handle({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "f4forge_x", "arguments": {}}})
+        self.assertEqual(unk["error"]["code"], -32602)
+        badargs = srv.handle({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                              "params": {"name": "f4forge_facts", "arguments": {"nope": 1}}})
+        self.assertTrue(badargs["result"]["isError"])
+
+    def test_stdio_subprocess_call(self):
+        lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}}},
+                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                 {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "f4forge_facts", "arguments": {"query": "ba2"}}},
+                 "not json"]
+        text = "\n".join(x if isinstance(x, str) else json.dumps(x) for x in lines) + "\n"
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        p = subprocess.run([sys.executable, "-m", "f4forge", "mcp"], input=text, capture_output=True, text=True,
+                           encoding="utf-8", env=env, timeout=300)
+        out = [json.loads(ln) for ln in p.stdout.splitlines() if ln.strip()]
+        self.assertEqual([o.get("id") for o in out], [1, 2, None], p.stderr)
+        call = out[1]["result"]
+        self.assertFalse(call["isError"])
+        self.assertIn("facts", json.loads(call["content"][0]["text"]))
+        self.assertEqual(out[2]["error"]["code"], -32700)
+
+
 if __name__ == "__main__":
     unittest.main()

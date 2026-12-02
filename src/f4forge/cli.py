@@ -273,6 +273,17 @@ def cmd_fomod(args):
     return r, (0 if r["ok"] else 1)
 
 
+def cmd_mcp(args):
+    from . import mcp_server
+    if args.action == "config":
+        return mcp_server.config_snippets(), 0
+    if args.action == "tools":
+        ts = mcp_server.tools(args.surface)
+        return {"surface": args.surface, "count": len(ts), "tools": [{"name": x["name"], "annotations": x["annotations"]} for x in ts]}, 0
+    # serve: the protocol owns stdout until stdin closes; no JSON result line and no invocation log after it
+    raise SystemExit(mcp_server.serve(args.surface))
+
+
 def cmd_xedit(args):
     from pathlib import Path
 
@@ -1097,6 +1108,11 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("plan", help="framework plan JSON (schema f4forge-framework-plan/1)")
     s.add_argument("--out", help="Data-relative output folder (default: the current project's data/)")
     s.add_argument("--project", help="project folder (default: current folder or a parent with f4forge.json)")
+    s = add("mcp", cmd_mcp, "MCP server over stdio for every command (serve), client config snippets (config), "
+            "the tool list (tools)")
+    s.add_argument("action", nargs="?", default="serve", choices=["serve", "config", "tools"])
+    s.add_argument("--surface", choices=["full", "compact"], default="full",
+                   help="full: one tool per command; compact: f4forge_run + f4forge_capabilities")
     s = add("fomod", cmd_fomod, "FOMOD installers: check <plan>, build <plan> --source --out (zip or folder), "
             "test-install <zip|folder> [--choose option ...] (install into a sandbox and inspect the result)")
     s.add_argument("action", choices=["check", "build", "test-install"])

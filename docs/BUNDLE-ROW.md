@@ -15,10 +15,10 @@ own registry and to the `ai-tooling-stack` skill. This repository does not edit 
   "update": {"entrypoint": null, "note": "update the checkout (git pull or a newer source zip), then run Install.ps1 again; it keeps the .venv, the forge home and the tools folder and backs up the installed skill"},
   "doctor": {"entrypoint": ["python", "-m", "f4forge", "doctor"]},
   "markers": ["f4forge.cmd", "src/f4forge"],
-  "capabilities": {"cli": "f4forge", "mcp": false, "skills": "fallout4-forge", "gui": false},
+  "capabilities": {"cli": "f4forge", "mcp": true, "skills": "fallout4-forge", "gui": false},
   "requires": ["python>=3.10"],
   "platforms": ["windows"],
-  "notes": "Fallout 4 mods: plugins (Spriggit YAML + Mutagen worker), Papyrus, F4SE native, BA2, textures, materials, meshes, audio, MCM, RobCo Patcher, Base Object Swapper, packaging and deploy.",
+  "notes": "Fallout 4 mods: make, edit and patch - plugins and records (Spriggit YAML, Mutagen worker, patch plans, leveled-list merge), FO4Edit cleaning in a sandbox, Papyrus, F4SE native, BA2, textures, materials, meshes, audio, MCM, RobCo Patcher, Base Object Swapper, FOMOD installers, existing-mod and Vortex inspection, packaging and deploy; MCP server.",
   "launch": [{"name": "f4forge", "launcher": "f4forge.cmd"}]
 }
 ```
@@ -30,3 +30,15 @@ own registry and to the `ai-tooling-stack` skill. This repository does not edit 
 | Fallout 4 mods: plugins and records (Spriggit YAML, Mutagen worker), Papyrus (official compiler or Caprica), F4SE native plugins (CommonLibF4), BA2 archives, textures, BGSM/BGEM, NIF meshes, voice files, MCM, RobCo Patcher, Base Object Swapper, LooksMenu, BodySlide, FOMOD, Nexus pages, crash logs | `Fallout4-Forge` | `f4forge doctor`, then `f4forge plan "<task>"`; skill `fallout4-forge`; needs your Fallout 4 install (the Creation Kit unlocks the official compiler, Archive2 checks, voice and previs) | `FALLOUT4_FORGE_ROOT` if set, else `UABS_TOOL_ROOTS` |
 
 The skill's description line should also name Fallout 4 next to the other forge games.
+
+## MCP profile row (for the bundle's `Set-McpProfile.ps1` / `UABS-Mcp-Write.ps1` server table)
+
+```powershell
+@{ id = 'fallout4-forge'; command = '%LOCALAPPDATA%\Fallout4Forge\bin\f4forge.cmd'; args = @('mcp', '--surface', 'compact');
+   note = 'Fallout 4 Forge: make, edit, patch and package Fallout 4 mods'; scope = 'project' }
+```
+
+`--surface compact` gives two tools (`f4forge_run` with an argv list, `f4forge_capabilities`); drop it for one tool
+per command (43 today). `f4forge mcp config` prints the same entry for Claude Code, JSON and Codex TOML clients.
+Register from an ordinary terminal: a shell started by a packaged desktop app may write %LOCALAPPDATA% into that
+app's private cache (the forge's installer and writers detect that and stop with one line).

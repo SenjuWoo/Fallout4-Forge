@@ -29,7 +29,7 @@
     ],
     "capabilities": {
       "cli": "f4forge",
-      "mcp": false,
+      "mcp": true,
       "skills": "fallout4-forge",
       "gui": false
     },
@@ -39,7 +39,7 @@
     "platforms": [
       "windows"
     ],
-    "notes": "Fallout 4 mods: plugins (Spriggit YAML + Mutagen worker), Papyrus, F4SE native, BA2, textures, materials, meshes, audio, MCM, RobCo Patcher, Base Object Swapper, packaging and deploy.",
+    "notes": "Fallout 4 mods: make, edit and patch - plugins and records (Spriggit YAML, Mutagen worker, patch plans, leveled-list merge), FO4Edit cleaning in a sandbox, Papyrus, F4SE native, BA2, textures, materials, meshes, audio, MCM, RobCo Patcher, Base Object Swapper, FOMOD installers, existing-mod and Vortex inspection, packaging and deploy; MCP server.",
     "launch": [
       {
         "name": "f4forge",
