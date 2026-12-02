@@ -100,16 +100,17 @@ def build(game_root: Path, records: bool = True) -> dict:
     return out
 
 
-def find_records(edid: str, limit: int = 50) -> list[dict]:
+def find_records(edid: str, limit: int = 50, rtype: str | None = None) -> list[dict]:
     p = index_dir() / "records.jsonl"
     if not p.is_file():
         raise ForgeError("no record index yet", "f4forge index")
     q = edid.lower()
+    t = rtype.upper() if rtype else None
     out = []
     with open(p, encoding="utf-8") as f:
         for ln in f:
             r = json.loads(ln)
-            if q in (r.get("edid") or "").lower():
+            if q in (r.get("edid") or "").lower() and (t is None or (r.get("type") or "").upper() == t):
                 out.append(r)
                 if len(out) >= limit:
                     break

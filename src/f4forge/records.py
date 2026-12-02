@@ -97,10 +97,29 @@ def load_order_names(game_root: Path, only: list[str] | None = None) -> list[str
     names = [o["plugin"] for o in load_order(game_root)["order"]]
     if only:
         want = {o.lower() for o in only}
-        names = [n for n in names if n.lower() in want]
         missing = want - {n.lower() for n in names}
         if missing:
             raise ForgeError(f"not in the active load order: {', '.join(sorted(missing))}", "check f4forge loadorder")
+        # Pull in every master of the named plugins (recursively): the worker refuses a record whose plugin's
+        # masters are absent from the load order it sorts against.
+        from .plugin import read_header
+        from .util import ci_child
+        data = ci_child(game_root, "Data")
+        todo = list(want)
+        while todo:
+            n = todo.pop()
+            f = ci_child(data, n) if data else None
+            if not f:
+                continue
+            try:
+                masters = read_header(f)["masters"]
+            except (ForgeError, OSError):
+                continue
+            for m in masters:
+                if m.lower() not in want:
+                    want.add(m.lower())
+                    todo.append(m.lower())
+        names = [n for n in names if n.lower() in want]
     return names
 
 

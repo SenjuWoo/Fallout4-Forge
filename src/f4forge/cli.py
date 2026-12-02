@@ -241,6 +241,79 @@ def _project_plugin_target(args):
     return plugin_build_path(root, load_manifest(root)), root
 
 
+def _guard_patch_target(target, game_root):
+    """Patch targets live in a project or workspace: never in the game's Data folder or a Vortex staging folder
+    (Vortex hardlinks one into the other, so an edit there rewrites both)."""
+    from . import vortex
+    from .util import ci_child
+    t = target.resolve()
+    roots = [r for r in (ci_child(game_root, "Data"), vortex.staging_root(game_root)) if r]
+    for r in roots:
+        if r.resolve() == t.parent or r.resolve() in t.parents:
+            raise ForgeError(f"{target} is inside {r}; the forge never writes plugins there",
+                             "write the patch into a project or the workspace, then deploy or install it")
+
+
+def _records_patch(args, game_root, plugins):
+    from pathlib import Path
+
+    from . import patchplan
+    from . import records as R
+    if not args.formkey:
+        raise ForgeError("records patch needs a plan file", "f4forge records patch plan.json --target MyPatch.esp")
+    plan_path = Path(args.formkey)
+    if args.check:
+        from .util import load_json
+        errs = patchplan.validate(load_json(plan_path))
+        return {"plan": str(plan_path), "ok": not errs, "errors": errs, "schema": patchplan.SCHEMA}, (0 if not errs else 1)
+    plan = patchplan.load(plan_path)
+    if args.target:
+        target = Path(args.target)
+    elif plan.get("target"):
+        target = Path(plan["target"]) if Path(plan["target"]).is_absolute() else plan_path.parent / plan["target"]
+    else:
+        target, _ = _project_plugin_target(args)
+    _guard_patch_target(target, game_root)
+    if plugins is None:
+        named = [n for n in patchplan.plugins_named(plan) if n.lower() != target.name.lower()]
+        plugins = named or None
+    req = {"verb": "patch", **R.base_request(game_root, plugins), "target": str(target),
+           "operations": plan["operations"], "light": bool(plan.get("light") or args.light)}
+    r = R.call(req)
+    if r.get("ok") and not args.no_validate:
+        v = R.call({"verb": "validate", **R.base_request(game_root, plugins), "target": str(target)})
+        r["validate"] = {k: v.get(k) for k in ("ok", "records", "dangling_links", "errors")}
+        r["ok"] = bool(v.get("ok"))
+    return r, (0 if r.get("ok") else 1)
+
+
+def _records_merge_leveled(args, game_root, plugins):
+    from pathlib import Path
+
+    from . import records as R
+    if not args.target:
+        raise ForgeError("records merge-leveled needs --target", "f4forge records merge-leveled --target LeveledMerge.esp")
+    target = Path(args.target)
+    _guard_patch_target(target, game_root)
+    base = R.base_request(game_root, plugins)
+    from .bashtags import tags_for
+    tags = tags_for(game_root, base["load_order"])
+    relev = sorted({n for n, t in tags.items() if "Relev" in t} | {x.lower() for x in (args.relev or [])})
+    delev = sorted({n for n, t in tags.items() if "Delev" in t} | {x.lower() for x in (args.delev or [])})
+    req = {"verb": "merge-leveled", **base, "target": str(target), "limit": args.limit, "mode": args.mode,
+           "relev": relev, "delev": delev,
+           "types": [t.strip().upper() for t in (args.type or "LVLI,LVLN").split(",")],
+           "exclude": [x.strip() for x in (args.exclude or []) if x.strip()], "light": args.light}
+    r = R.call(req, timeout=7200)
+    r["semantics"] = {"mode": args.mode, "relev_plugins": len(relev), "delev_plugins": len(delev),
+                      "tags_from": "plugin headers ({{BASH:...}}) and the LOOT masterlist/userlist"}
+    if r.get("merged") and not args.no_validate:
+        v = R.call({"verb": "validate", **R.base_request(game_root, plugins), "target": str(target)})
+        r["validate"] = {k: v.get(k) for k in ("ok", "records", "dangling_links", "errors")}
+        r["ok"] = bool(v.get("ok"))
+    return r, (0 if r.get("ok") else 1)
+
+
 def cmd_records(args):
     from pathlib import Path
 
@@ -252,9 +325,7 @@ def cmd_records(args):
         if not args.edid:
             raise ForgeError("records find --index needs --edid", "f4forge records find --index --edid 10mm")
         from .index import find_records
-        rows = find_records(args.edid, args.limit)
-        if args.type:
-            rows = [r for r in rows if r["type"].upper() == args.type.upper()]
+        rows = find_records(args.edid, args.limit, args.type)
         return {"source": "local index (f4forge index)", "count": len(rows), "results": rows}, (0 if rows else 1)
     if args.action == "find":
         if not (args.edid or args.name or args.type):
@@ -267,6 +338,10 @@ def cmd_records(args):
         if not args.formkey:
             raise ForgeError("records show needs a FormKey", "f4forge records show 004822:Fallout4.esm")
         return R.call({"verb": "show", **R.base_request(game_root, plugins), "formkey": args.formkey}), 0
+    if args.action == "patch":
+        return _records_patch(args, game_root, plugins)
+    if args.action == "merge-leveled":
+        return _records_merge_leveled(args, game_root, plugins)
     if args.action == "conflicts":
         if not args.plugin:
             raise ForgeError("records conflicts needs --plugin", "f4forge records conflicts --plugin MyMod.esp")
@@ -906,13 +981,23 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--all-installed", action="store_true", help="verify every material in the installed GNRL archives")
     s = add("worker", cmd_worker, "records worker (.NET, Mutagen): build | status")
     s.add_argument("action", choices=["build", "status"], help="build | status")
-    s = add("records", cmd_records, "records via the worker: find, show, override, new, conflicts, validate")
-    s.add_argument("action", choices=["find", "show", "override", "new", "conflicts", "validate"],
-                   help="find | show <FormKey> | override <FormKey> | new | conflicts | validate")
-    s.add_argument("formkey", nargs="?", help="show/override: FormKey such as 004822:Fallout4.esm")
+    s = add("records", cmd_records, "records via the worker: find, show, override, new, conflicts, validate, "
+            "patch <plan.json> (override/new/edit with set/add/remove), merge-leveled (leveled-list merge patch)")
+    s.add_argument("action", choices=["find", "show", "override", "new", "conflicts", "validate", "patch", "merge-leveled"],
+                   help="find | show <FormKey> | override <FormKey> | new | conflicts | validate | patch <plan> | merge-leveled")
+    s.add_argument("formkey", nargs="?", help="show/override: FormKey such as 004822:Fallout4.esm; patch: the plan file")
+    s.add_argument("--check", action="store_true", help="patch: validate the plan only")
+    s.add_argument("--relev", action="append", help="merge-leveled: treat this plugin as Relev too (repeat)")
+    s.add_argument("--delev", action="append", help="merge-leveled: treat this plugin as Delev too (repeat)")
+    s.add_argument("--mode", choices=["wrye", "all"], default="wrye",
+                   help="merge-leveled: wrye = additions from all, removals/level changes only from Delev/Relev-tagged "
+                   "plugins (default); all = every plugin counts as Relev and Delev")
+    s.add_argument("--no-validate", action="store_true", help="patch/merge-leveled: skip the validate pass afterwards")
+    s.add_argument("--exclude", action="append", help="merge-leveled: a plugin to leave out, e.g. an older merge or "
+                   "bashed patch (repeat for more; names may contain commas)")
     s.add_argument("--edid", help="find: EditorID text (substring unless --exact); new: the new EditorID")
     s.add_argument("--name", help="find: display name text")
-    s.add_argument("--type", help="record signature, e.g. WEAP, ARMO, MISC, QUST, OMOD, COBJ")
+    s.add_argument("--type", help="record signature, e.g. WEAP, ARMO, MISC, QUST, OMOD, COBJ; merge-leveled: LVLI,LVLN")
     s.add_argument("--exact", action="store_true", help="find: EditorID must match exactly")
     s.add_argument("--index", action="store_true", help="find: use the local EditorID index (instant, no worker run)")
     s.add_argument("--limit", type=int, default=50, help="max results")

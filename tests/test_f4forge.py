@@ -1768,5 +1768,111 @@ class ModInspectVortexTests(Base):
         self.assertFalse(list(Path(tempfile.gettempdir()).glob("f4f-inspect-*/Data/Needs.esp")), "temp unpack removed")
 
 
+class IndexFindTests(Base):
+    """0.2.0: records find --index filters by type before the limit (it used to cut first, then filter)."""
+
+    def test_type_filter_before_limit(self):
+        rows = [{"edid": f"Kw10mm{i}", "formkey": f"{i:06X}:Fallout4.esm", "type": "KYWD", "winning": "Fallout4.esm"}
+                for i in range(60)]
+        rows.append({"edid": "Weap10mm", "formkey": "0000FF:Fallout4.esm", "type": "WEAP", "winning": "Fallout4.esm"})
+        write(Path(os.environ["F4FORGE_HOME"]) / "index" / "records.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
+        code, out = run_cli("records", "find", "--index", "--edid", "10mm", "--type", "WEAP", "--limit", "5")
+        self.assertEqual((code, out["count"]), (0, 1), out)
+        self.assertEqual(out["results"][0]["edid"], "Weap10mm")
+
+
+class PatchPlanTests(Base):
+    """0.2.0 S03: records patch plans are validated before the worker runs; Bash tags are read like Wrye Bash."""
+
+    def test_plan_validation(self):
+        from f4forge import patchplan
+        good = {"schema": patchplan.SCHEMA, "operations": [
+            {"op": "override", "formkey": "004822:Fallout4.esm", "set": {"BaseDamage": 24, "Data.Flags": "A, B"}},
+            {"op": "new", "type": "KYWD", "edid": "My_Kw"},
+            {"op": "override", "formkey": "18DFED:Fallout4.esm",
+             "add": {"Entries": [{"Level": 5, "Reference": "000800:My.esp", "Count": 1}]}},
+            {"op": "edit", "edid": "My_Kw", "remove": {"Keywords": ["000801:My.esp"]}}]}
+        self.assertEqual(patchplan.validate(good), [])
+        self.assertEqual(patchplan.plugins_named(good), ["Fallout4.esm", "My.esp"])
+        bad = {"schema": "x", "operations": [{"op": "override", "formkey": "4822:Fallout4"},
+                                             {"op": "new", "type": "TOOLONG", "edid": "bad id"},
+                                             {"op": "edit"}, {"op": "override", "formkey": "004822:Fallout4.esm",
+                                                              "add": {"Keywords": [12]}}, {"op": "drop"}]}
+        errs = patchplan.validate(bad)
+        self.assertGreaterEqual(len(errs), 6, errs)
+        self.assertTrue(any("schema" in e["message"] for e in errs))
+        plan_file = write(self.tmp / "bad.json", json.dumps(bad))
+        code, out = run_cli("records", "patch", str(plan_file), "--check")
+        self.assertEqual((code, out["ok"]), (1, False))
+
+    def test_patch_target_never_in_data(self):
+        from f4forge import patchplan
+        plan = write(self.tmp / "p.json", json.dumps({"schema": patchplan.SCHEMA, "operations": [
+            {"op": "new", "type": "KYWD", "edid": "X"}]}))
+        code, out = run_cli("records", "patch", str(plan), "--target", str(self.game / "Data" / "Evil.esp"))
+        self.assertEqual(code, 2, out)
+        self.assertIn("never writes plugins there", out["error"])
+
+    def test_bash_tags_header_bashtags_and_loot(self):
+        from f4forge import bashtags
+        d = self.game / "Data"
+        hdr = make_plugin(1.0, 131, 1, 0, ("Fallout4.esm",))
+        # rewrite the SNAM description of a synthetic plugin: easiest is a plugin whose header carries one
+        write(d / "Tagged.esp", hdr)
+        write(d / "BashTags" / "Tagged.txt", "Relev,Delev\n")
+        loot = write(self.tmp / "masterlist.yaml",
+                     "plugins:\n  - name: 'Tagged.esp'\n    tag: [ -Relev ]\n  - name: 'Other.esp'\n    tag:\n      - Delev\n"
+                     "  - name: 'Other2\\.esp'\n    tag: [ Delev ]\n")
+        write(d / "Other.esp", hdr)
+        tags = bashtags.tags_for(self.game, ["Tagged.esp", "Other.esp", "MyMod.esp"], loot_files=[loot])
+        self.assertEqual(tags.get("tagged.esp"), {"Delev"})  # BashTags file adds Relev+Delev, the LOOT -Relev removes one
+        self.assertEqual(tags.get("other.esp"), {"Delev"})
+        self.assertNotIn("mymod.esp", tags)
+
+
+class PatchWorkerTests(WorkerTests):
+    """records patch and merge-leveled through the real worker, on plugins the worker itself writes."""
+
+    def _patch(self, target, ops, lo):
+        from f4forge import records
+        r = records.call({"verb": "patch", "data_folder": str(self.tmp), "load_order": lo, "target": str(self.tmp / target),
+                          "operations": ops})
+        self.assertTrue(r["ok"], r)
+        return r
+
+    @unittest.skipUnless(_worker_ready(), "records worker not built (f4forge worker build)")
+    def test_patch_and_leveled_merge(self):
+        from f4forge import records
+        base = [{"op": "new", "type": "MISC", "edid": f"Item{c}"} for c in "ABCD"]
+        base.append({"op": "new", "type": "LVLI", "edid": "LL_Test",
+                     "add": {"Entries": [{"Level": 1, "Reference": f"{0x800 + i:06X}:LLBase.esm", "Count": 1} for i in range(3)]}})
+        base.append({"op": "edit", "edid": "ItemA", "set": {"Value": 7, "Weight": 1.5}})
+        r = self._patch("LLBase.esm", base, [])
+        ll = next(x for x in r["results"] if x["editor_id"] == "LL_Test")["formkey"]
+        self.assertTrue(plugin.read_header(self.tmp / "LLBase.esm")["records"] >= 5)
+        ref = lambda i: f"{0x800 + i:06X}:LLBase.esm"  # noqa: E731
+        self._patch("Add.esp", [{"op": "override", "formkey": ll,
+                                 "add": {"Entries": [{"Level": 1, "Reference": ref(3), "Count": 1}]}}], ["LLBase.esm"])
+        self._patch("Del.esp", [{"op": "override", "formkey": ll, "remove": {"Entries": [{"Reference": ref(1)}]}}],
+                    ["LLBase.esm"])
+        lo = ["LLBase.esm", "Add.esp", "Del.esp"]
+
+        def merge(**extra):
+            out = self.tmp / "Merged.esp"
+            if out.exists():
+                out.unlink()
+            return records.call({"verb": "merge-leveled", "data_folder": str(self.tmp), "load_order": lo,
+                                 "target": str(out), **extra})
+        plain = merge()
+        self.assertEqual(plain["merged"], 1, plain)
+        self.assertEqual(sorted(plain["results"][0]["refs"]), sorted([ref(0), ref(1), ref(2), ref(3)]))  # Del untagged
+        tagged = merge(delev=["Del.esp"])
+        self.assertEqual(sorted(tagged["results"][0]["refs"]), sorted([ref(0), ref(2), ref(3)]))
+        allm = merge(mode="all")
+        self.assertEqual(sorted(allm["results"][0]["refs"]), sorted([ref(0), ref(2), ref(3)]))
+        v = records.call({"verb": "validate", "data_folder": str(self.tmp), "load_order": lo, "target": str(self.tmp / "Merged.esp")})
+        self.assertTrue(v["ok"], v)
+
+
 if __name__ == "__main__":
     unittest.main()
