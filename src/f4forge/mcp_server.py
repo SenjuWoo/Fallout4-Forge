@@ -54,7 +54,7 @@ def _schema(sp: argparse.ArgumentParser) -> tuple[dict, list[tuple[str, argparse
         if a.option_strings:
             if isinstance(a, (argparse._StoreTrueAction,)):
                 s = {"type": "boolean"}
-            elif isinstance(a, argparse._AppendAction):
+            elif isinstance(a, argparse._AppendAction) or a.nargs in ("*", "+"):
                 s = {"type": "array", "items": {"type": "string"}}
             elif a.type is int:
                 s = {"type": "integer"}
@@ -119,33 +119,48 @@ def argv_for(command: str, arguments: dict) -> list[str]:
     unknown = sorted(set(arguments) - known)
     if unknown:
         raise ValueError(f"unknown argument(s) for {command}: {', '.join(unknown)}")
+    # Options first, then "--", then positionals: a positional value can never be read as a flag (an argument
+    # "--approve" given as a plugin name stays a plugin name).
     argv = [command]
     for key, a in order:
-        if not a.option_strings and key in arguments and arguments[key] is not None:
-            v = arguments[key]
-            argv += [str(x) for x in v] if isinstance(v, list) else [str(v)]
+        v = arguments.get(key)
+        if not a.option_strings or v is None or v is False:
+            continue
+        flag = a.option_strings[-1]
+        if v is True:
+            argv.append(flag)
+        elif isinstance(a, argparse._AppendAction):
+            for x in (v if isinstance(v, list) else [v]):
+                argv += [flag, str(x)]
+        elif a.nargs in ("*", "+"):
+            argv += [flag, *[str(x) for x in (v if isinstance(v, list) else [v])]]
+        else:
+            argv += [flag, str(v)]
+    pos = []
     for key, a in order:
-        if a.option_strings and key in arguments and arguments[key] not in (None, False):
-            v = arguments[key]
-            flag = a.option_strings[-1]
-            if v is True:
-                argv.append(flag)
-            elif isinstance(v, list):
-                for x in v:
-                    argv += [flag, str(x)]
-            else:
-                argv += [flag, str(v)]
+        v = arguments.get(key)
+        if not a.option_strings and v is not None:
+            pos += [str(x) for x in v] if isinstance(v, list) else [str(v)]
+    if pos:
+        argv += ["--", *pos]
     return argv
 
 
 def run_cli(argv: list[str], timeout: int = 7200) -> tuple[int, str]:
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    proc = subprocess.Popen([sys.executable, "-m", "f4forge", *argv], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=env)
     try:
-        cp = subprocess.run([sys.executable, "-m", "f4forge", *argv], capture_output=True, text=True, encoding="utf-8",
-                            errors="replace", timeout=timeout, stdin=subprocess.DEVNULL, env=env)
+        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        # stop the whole tree (a command may have started FO4Edit or the Creation Kit), nothing else
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        else:
+            proc.kill()
+        proc.communicate()
         return 3, json.dumps({"error": f"timed out after {timeout}s", "argv": argv})
-    return cp.returncode, (cp.stdout.strip() or json.dumps({"error": (cp.stderr or "no output")[-2000:]}))
+    return proc.returncode, (out.strip() or json.dumps({"error": (err or "no output")[-2000:]}))
 
 
 class Server:
@@ -246,6 +261,8 @@ def serve(surface: str = "full", stdin=None, stdout=None) -> int:
         else:
             if isinstance(msg, list):
                 resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Batches are not supported"}}
+            elif not isinstance(msg, dict):
+                resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
             else:
                 try:
                     resp = srv.handle(msg)

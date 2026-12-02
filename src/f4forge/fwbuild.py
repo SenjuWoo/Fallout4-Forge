@@ -143,13 +143,14 @@ def validate_plan(plan: dict) -> list[str]:
     for i, e in enumerate(plan.get("robco") or [], 1):
         if e.get("folder") not in robco_folders:
             errs.append(f"robco #{i}: folder must be one of {', '.join(robco_folders)}")
-        if not re.fullmatch(r"[^\\/:*?\"<>|]+\.ini", str(e.get("file", ""))):
+        if not re.fullmatch(r"[^\\/:*?\"<>|]+\.ini", str(e.get("file", ""))) or ".." in str(e.get("file", "")):
             errs.append(f"robco #{i}: file must be a plain *.ini name")
         if not e.get("patches"):
             errs.append(f"robco #{i}: patches is empty")
     bos = plan.get("bos")
     if bos:
-        if not str(bos.get("file", "")).lower().endswith("_swap.ini") or "/" in bos["file"] or "\\" in bos["file"]:
+        if (not str(bos.get("file", "")).lower().endswith("_swap.ini") or any(c in bos["file"] for c in "/\\:")
+                or ".." in bos["file"]):
             errs.append("bos: file must be a plain <Name>_SWAP.ini name")
         for kind in ("forms", "references", "transforms"):
             for j, r in enumerate(bos.get(kind) or [], 1):
@@ -157,7 +158,7 @@ def validate_plan(plan: dict) -> list[str]:
                     errs.append(f"bos {kind} #{j}: needs orig{'' if kind == 'transforms' else ' and swap'}")
     mcm = plan.get("mcm")
     if mcm:
-        if not re.fullmatch(r"[A-Za-z0-9_ .-]+", str(mcm.get("modName", ""))):
+        if not re.fullmatch(r"[A-Za-z0-9_ .-]+", str(mcm.get("modName", ""))) or ".." in str(mcm.get("modName", "")):
             errs.append("mcm: modName is required (letters, digits, space, _ . -)")
         for p in mcm.get("pages") or [{"settings": mcm.get("settings") or []}]:
             for s in p.get("settings") or []:

@@ -2177,7 +2177,8 @@ class McpServerTests(Base):
         from f4forge import mcp_server as M
         argv = M.argv_for("records", {"action": "merge-leveled", "target": "X.esp", "exclude": ["Bashed Patch, 0.esp", "Y.esp"],
                                       "no_validate": True, "limit": 5})
-        self.assertEqual(argv[:2], ["records", "merge-leveled"])
+        self.assertEqual(argv[0], "records")
+        self.assertEqual(argv[argv.index("--") + 1:], ["merge-leveled"])
         self.assertEqual(argv.count("--exclude"), 2)
         self.assertIn("--no-validate", argv)
         self.assertEqual(argv[argv.index("--limit") + 1], "5")
@@ -2223,6 +2224,90 @@ class McpServerTests(Base):
         self.assertFalse(call["isError"])
         self.assertIn("facts", json.loads(call["content"][0]["text"]))
         self.assertEqual(out[2]["error"]["code"], -32700)
+
+
+class ReviewFix2Tests(Base):
+    """Regressions from the S04-S07 review: FOMOD traversal, xedit --out guard and own-tree timeout, MCP framing,
+    argv injection, 0 values, nargs options, FOMOD plan fields, framework file names."""
+
+    def test_fomod_traversal_is_rejected(self):
+        import zipfile
+        z = self.tmp / "evil.zip"
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("fomod/ModuleConfig.xml", """<config><moduleName>E</moduleName><requiredInstallFiles>
+<file source="a.txt" destination="..\\\\..\\\\ESCAPED.txt"/><file source="a.txt" destination="C:\\\\ESCAPED_ABS.txt"/>
+<file source="a.txt" destination="ok/a.txt"/><folder source="" destination=""/></requiredInstallFiles></config>""")
+            zf.writestr("a.txt", "x")
+            zf.writestr("../../ZIPSLIP.txt", "x")
+        out = self.tmp / "o1" / "o2" / "out"
+        code, r = run_cli("fomod", "test-install", str(z), "--out", str(out))
+        self.assertEqual(code, 1, r)
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["rejected"])
+        self.assertIn("ok/a.txt", r["files"])
+        self.assertFalse(any(".." in f or ":" in f for f in r["files"]), r["files"])
+        self.assertFalse((self.tmp / "o1" / "ESCAPED.txt").exists())
+        self.assertFalse((self.tmp / "o1" / "ZIPSLIP.txt").exists())
+        from f4forge import guards
+        for bad in ("../x", "C:/x", "\\\\server\\x", "/x", "a/../../x", ""):
+            self.assertIsNone(guards.safe_relative(bad), bad)
+        self.assertEqual(guards.safe_relative("Meshes\\\\a.nif"), "Meshes/a.nif")
+
+    def test_xedit_out_guard(self):
+        from f4forge import xedit
+        from f4forge.util import ForgeError
+        d = self.game / "Data"
+        for out in (d / "Clean.esp", d / "MyMod.esp"):
+            with self.assertRaises(ForgeError):
+                xedit.clean("MyMod.esp", self.game, out=out, approve=True)
+        src = make_full_plugin(self.tmp / "loose" / "Loose.esp")
+        with self.assertRaises(ForgeError) as cm:
+            xedit.clean(str(src), self.game, out=src, approve=True)
+        self.assertIn("source plugin itself", str(cm.exception))
+
+    def test_run_tree_timeout_stops_only_its_child(self):
+        from f4forge import xedit
+        t0 = __import__("time").time()
+        r = xedit.run_tree([sys.executable, "-c", "import time; time.sleep(60)"], timeout=2)
+        self.assertIn("timed out", r["error"])
+        self.assertLess(__import__("time").time() - t0, 40)
+
+    def test_mcp_framing_and_argv(self):
+        import io as _io
+        from f4forge import cli as C
+        from f4forge import mcp_server as M
+        out = _io.StringIO()
+        M.serve(stdin=_io.StringIO('5\nnull\n"x"\n{"jsonrpc":"2.0","id":9,"method":"ping"}\n'), stdout=out)
+        msgs = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertEqual([m.get("error", {}).get("code") for m in msgs[:3]], [-32600, -32600, -32600])
+        self.assertEqual(msgs[3]["id"], 9)
+        argv = M.argv_for("xedit", {"action": "clean", "plugin": "--approve"})
+        ns = C.parser().parse_args(argv)
+        self.assertFalse(ns.approve)
+        self.assertEqual(ns.plugin, "--approve")
+        self.assertEqual(C.parser().parse_args(M.argv_for("xedit", {"action": "clean", "plugin": "X", "timeout": 0})).timeout, 0)
+        self.assertEqual(C.parser().parse_args(M.argv_for("validate", {"zip": "a.zip", "simulate": ["A", "B"]})).simulate, ["A", "B"])
+        schema = next(t for t in M.tools() if t["name"] == "f4forge_validate")["inputSchema"]
+        self.assertEqual(schema["properties"]["simulate"]["type"], "array")
+
+    def test_fomod_plan_requires_names_and_sources(self):
+        from f4forge import fomod
+        plan = {"schema": fomod.PLAN_SCHEMA, "name": "T", "required": [{"destination": "x"}],
+                "steps": [{"groups": [{"type": "SelectAny", "options": [{"name": "O", "files": [{"source": "a", "destination": "../x"}]}]}]},
+                          {"name": "S2"}]}
+        errs = fomod.validate_plan(plan)
+        joined = " ".join(errs)
+        for want in ("required: a file entry has no source", "step 1: no name", "step 1 group 1: no name",
+                     "leaves the Data folder", "step 2: no groups"):
+            self.assertIn(want, joined)
+
+    def test_framework_names_cannot_escape(self):
+        from f4forge import fwbuild
+        plan = {"schema": fwbuild.SCHEMA, "bos": {"file": "C:evil_SWAP.ini", "forms": [{"orig": "a", "swap": "b"}]},
+                "mcm": {"modName": "..", "settings": [{"type": "switcher", "id": "bX"}]},
+                "robco": [{"folder": "weapon", "file": "..ini", "patches": [{"a": 1}]}]}
+        errs = fwbuild.validate_plan(plan)
+        self.assertTrue(any("bos" in e for e in errs) and any("mcm" in e for e in errs) and any("robco" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

@@ -133,11 +133,29 @@ def _run_xedit(sb: Path, argv_tail: list[str], timeout: int) -> dict:
     argv = [str(x), *argv_tail[:-1], "-autoexit", "-autoload", f"-D:{d}\\", f"-P:{sb / 'plugins.txt'}",
             f"-R:{sb / 'xedit.log'}", f"-B:{sb / 'backup'}\\", argv_tail[-1]]
     t = time.time()
-    r = run(argv, timeout=timeout, cwd=sb)
-    if r.get("error") and "timed out" in str(r.get("error")).lower():
-        run(["taskkill", "/F", "/IM", x.name], timeout=30)
+    r = run_tree(argv, timeout=timeout, cwd=sb)
     log = (sb / "xedit.log").read_text(encoding="utf-8", errors="replace") if (sb / "xedit.log").is_file() else ""
     return {"argv": argv, "exit": r.get("exit"), "error": r.get("error"), "seconds": round(time.time() - t, 1), "log": log}
+
+
+def run_tree(argv: list[str], timeout: int, cwd: Path | None = None) -> dict:
+    """Run a program; on timeout stop only the process tree this call started (never other FO4Edit windows)."""
+    import subprocess
+    try:
+        proc = subprocess.Popen([str(a) for a in argv], cwd=str(cwd) if cwd else None, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    except OSError as e:
+        return {"ok": False, "exit": None, "error": f"cannot run {argv[0]}: {e}"}
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], timeout=60)
+        else:
+            proc.kill()
+        out, err = proc.communicate()
+        return {"ok": False, "exit": None, "error": f"timed out after {timeout}s", "stdout": out, "stderr": err}
+    return {"ok": proc.returncode == 0, "exit": proc.returncode, "stdout": out, "stderr": err}
 
 
 def _check_untouched(src: Path, src_hash: str, info: dict) -> list[str]:
@@ -164,6 +182,10 @@ def clean(plugin: str, game_root: Path, out: Path | None = None, keep: bool = Fa
         return plan
     if dest is None:
         raise ForgeError("no output path", "pass --out <file> or set workspace_root (f4forge config --set workspace_root=...)")
+    from .guards import guard_write_target, norm
+    guard_write_target(dest, game_root)
+    if norm(dest) == norm(src):
+        raise ForgeError("--out is the source plugin itself", "write the cleaned copy somewhere else")
     src_hash = sha256_file(src)
     sb, info = _sandbox(src, game_root)
     try:

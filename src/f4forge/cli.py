@@ -318,26 +318,9 @@ def _project_plugin_target(args):
 
 
 def _guard_patch_target(target, game_root):
-    """Patch targets live in a project or workspace: never in the game's Data folder or a Vortex staging folder
-    (Vortex hardlinks one into the other, so an edit there rewrites both)."""
-    import os
-
-    from . import vortex
-    from .util import ci_child
-
-    def norm(p) -> str:
-        s = str(p)
-        for pre in ("\\\\?\\UNC\\", "\\\\?\\", "\\\\.\\"):
-            if s.startswith(pre):
-                s = ("\\\\" if "UNC" in pre else "") + s[len(pre):]
-        return os.path.normcase(os.path.realpath(s))
-    t = norm(target)
-    roots = [r for r in (ci_child(game_root, "Data"), vortex.staging_root(game_root)) if r]
-    for r in roots:
-        base = norm(r).rstrip("\\/")
-        if t == base or t.startswith(base + os.sep):
-            raise ForgeError(f"{target} is inside {r}; the forge never writes plugins there",
-                             "write the patch into a project or the workspace, then deploy or install it")
+    """Patch targets live in a project or workspace, never in the game's Data folder or Vortex staging (guards.py)."""
+    from .guards import guard_write_target
+    guard_write_target(target, game_root)
 
 
 def _records_patch(args, game_root, plugins):

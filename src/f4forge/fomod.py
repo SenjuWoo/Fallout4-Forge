@@ -100,8 +100,23 @@ def validate_plan(plan: dict) -> list[str]:
         return [f"schema must be {PLAN_SCHEMA!r}"]
     if not plan.get("name"):
         errs.append("name is required")
+    from .guards import safe_relative
+
+    def files_ok(where, files):
+        for f in files or []:
+            if not isinstance(f, dict) or not f.get("source"):
+                errs.append(f"{where}: a file entry has no source")
+            elif f.get("destination") and safe_relative(f["destination"]) is None:
+                errs.append(f"{where}: destination {f['destination']!r} leaves the Data folder")
+    files_ok("required", plan.get("required"))
     for si, step in enumerate(plan.get("steps") or [], 1):
+        if not step.get("name"):
+            errs.append(f"step {si}: no name")
+        if not step.get("groups"):
+            errs.append(f"step {si}: no groups")
         for gi, g in enumerate(step.get("groups") or [], 1):
+            if not g.get("name"):
+                errs.append(f"step {si} group {gi}: no name")
             if g.get("type") not in GROUP_TYPES:
                 errs.append(f"step {si} group {gi}: type must be one of {', '.join(GROUP_TYPES)}")
             if not g.get("options"):
@@ -111,9 +126,11 @@ def validate_plan(plan: dict) -> list[str]:
                     errs.append(f"step {si} group {gi}: an option has no name")
                 if o.get("type", "Optional") not in OPTION_TYPES:
                     errs.append(f"option {o.get('name')}: type must be one of {', '.join(OPTION_TYPES)}")
+                files_ok(f"option {o.get('name')}", o.get("files"))
     for ci, c in enumerate(plan.get("conditional") or [], 1):
         if not (c.get("flags") and c.get("files")):
             errs.append(f"conditional {ci}: needs flags and files")
+        files_ok(f"conditional {ci}", c.get("files"))
     if not (plan.get("required") or plan.get("steps")):
         errs.append("the plan installs nothing (required or steps)")
     return errs
@@ -198,6 +215,8 @@ def install(view, selections: list[str] | None = None) -> dict:
         raise ForgeError("no fomod/ModuleConfig.xml", "this mod has no FOMOD installer")
     root = _parse(view.read(mc))
     picked = {c.lower() for c in (selections or [])}
+    from .guards import safe_relative
+    rejected: list[str] = []
     files: dict[str, tuple[str, str]] = {}
     flags: dict[str, str] = {}
     decisions = []
@@ -205,20 +224,24 @@ def install(view, selections: list[str] | None = None) -> dict:
     def place(el):
         src = (el.get("source") or "").replace("\\", "/").strip("/")
         dst = (el.get("destination") or "").replace("\\", "/").strip("/")
-        # keyed case-insensitively (a later install replaces an earlier one), shown with the archive's own case
+        # keyed case-insensitively (a later install replaces an earlier one), shown with the archive's own case;
+        # a destination or archive name that would leave the Data folder (absolute, drive, '..') is rejected
+        def put(shown, real):
+            safe = safe_relative(shown)
+            if safe is None or safe_relative(real) is None:
+                rejected.append(shown)
+                return
+            files.pop(safe.lower(), None)
+            files[safe.lower()] = (safe, real)
         if el.tag == "file":
             real = names.get(src.lower())
             if real:
-                shown = dst or real.replace("\\", "/").rsplit("/", 1)[-1]
-                files.pop(shown.lower(), None)
-                files[shown.lower()] = (shown, real)
+                put(dst or real.replace("\\", "/").rsplit("/", 1)[-1], real)
         elif el.tag == "folder":
             pre = src.lower() + "/" if src else ""
             for low, real in names.items():
                 if low.startswith(pre) and not low.startswith("fomod/"):
-                    shown = ((dst + "/") if dst else "") + real.replace("\\", "/")[len(pre):]
-                    files.pop(shown.lower(), None)
-                    files[shown.lower()] = (shown, real)
+                    put(((dst + "/") if dst else "") + real.replace("\\", "/")[len(pre):], real)
 
     req = root.find("requiredInstallFiles")
     for el in (req if req is not None else []):
@@ -259,13 +282,15 @@ def install(view, selections: list[str] | None = None) -> dict:
             for el in (pat.find("files") if pat.find("files") is not None else []):
                 place(el)
             decisions.append({"conditional": True, "flags": {d.get("flag"): d.get("value") for d in pat.iter("flagDependency")}})
-    return {"files": {shown: real for shown, real in files.values()}, "flags": flags, "decisions": decisions}
+    return {"files": {shown: real for shown, real in files.values()}, "flags": flags, "decisions": decisions,
+            "rejected": sorted(set(rejected))}
 
 
 def simulate(zf, choices: list[str] | None = None) -> dict:
     """The 0.1 API, now backed by the installer engine."""
     r = install(zf, choices)
-    return {"files": sorted(r["files"]), "count": len(r["files"]), "flags": r["flags"], "decisions": r["decisions"]}
+    return {"files": sorted(r["files"]), "count": len(r["files"]), "flags": r["flags"], "decisions": r["decisions"],
+            "rejected": r["rejected"]}
 
 
 def build_package(plan: dict, source: Path, out: Path) -> dict:
@@ -341,16 +366,21 @@ def test_install(target: Path, selections: list[str] | None, out: Path | None, g
     try:
         if out and out.exists() and any(out.iterdir()):
             raise ForgeError(f"{out} is not empty", "pick an empty folder")
+        from .guards import inside
         for dst, src in r["files"].items():
             p = dest / dst
+            if not inside(p, dest):  # belt and braces after safe_relative
+                r["rejected"].append(dst)
+                continue
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(read(src))
         report = inspect_folder(dest, game_root, source_kind="fomod-install") if r["files"] else None
         return {"source": str(target), "selections": selections or [], "installed_files": len(r["files"]),
                 "files": sorted(r["files"])[:200], "flags": r["flags"], "decisions": r["decisions"],
+                "rejected": r["rejected"],
                 "sandbox": str(dest) if out else None,
                 "inspect": {k: report[k] for k in ("categories", "plugins", "archives", "issues", "ok")} if report else None,
-                "ok": bool(r["files"]) and (report or {}).get("ok", False)}
+                "ok": bool(r["files"]) and (report or {}).get("ok", False) and not r["rejected"]}
     finally:
         if tmp is not None:
             shutil.rmtree(tmp, ignore_errors=True)
