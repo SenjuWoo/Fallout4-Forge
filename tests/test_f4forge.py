@@ -1872,6 +1872,16 @@ class PatchWorkerTests(WorkerTests):
         self.assertEqual(sorted(allm["results"][0]["refs"]), sorted([ref(0), ref(2), ref(3)]))
         v = records.call({"verb": "validate", "data_folder": str(self.tmp), "load_order": lo, "target": str(self.tmp / "Merged.esp")})
         self.assertTrue(v["ok"], v)
+        # Relev: a plugin that raises the level of entry 0 (remove + add in one operation) wins that change only
+        # when tagged Relev; Add.esp's addition is kept either way.
+        self._patch("Rel.esp", [{"op": "override", "formkey": ll, "remove": {"Entries": [{"Reference": ref(0)}]},
+                                 "add": {"Entries": [{"Level": 9, "Reference": ref(0), "Count": 1}]}}], ["LLBase.esm"])
+        lo[:] = ["LLBase.esm", "Rel.esp", "Add.esp"]
+        untagged = merge()  # without Relev the level change is ignored and the winner (Add.esp) is already right
+        self.assertEqual((untagged["merged"], untagged["already_consistent"]), (0, 1), untagged)
+        relev = merge(relev=["Rel.esp"])
+        levels = dict(zip(relev["results"][0]["refs"], relev["results"][0]["levels"]))
+        self.assertEqual((levels[ref(0)], ref(3) in levels), (9, True), relev)
 
 
 class VerifierFixTests(RedirectStateTests):

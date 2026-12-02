@@ -748,6 +748,11 @@ internal static class Program
                     o["sources"] = new JsonArray(chain.Select(c => (JsonNode)c.ModKey.FileName.String).ToArray());
                     o["entries"] = new JsonObject { ["origin"] = lists[0]!.Count, ["winner"] = lists[^1]!.Count, ["merged"] = outList.Count };
                     o["refs"] = new JsonArray(outList.Select(e => (JsonNode)RefOf(e).ToString()).ToArray());
+                    o["levels"] = new JsonArray(outList.Select(e =>
+                    {
+                        var data = e.GetType().GetProperty("Data")?.GetValue(e) ?? e;
+                        return (JsonNode?)JsonValue.Create(System.Convert.ToInt32(data.GetType().GetProperty("Level")?.GetValue(data) ?? 0));
+                    }).ToArray());
                     results.Add(o);
                 }
             }
