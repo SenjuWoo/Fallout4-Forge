@@ -529,6 +529,7 @@ def pin(tid: str, lock_path: Path | None = None, approve: bool = False) -> dict:
     t = entry(lock, tid)
     if t["kind"] != "github_release":
         raise ForgeError(f"{tid} is a {t['kind']} entry; pin applies to github_release", "edit the lock by hand")
+    require_writable("tools pin")  # it downloads into the forge home, dry run included (it hashes the asset)
     digests = {}
     try:
         info = github_release_info(t["repo"], t["tag"])

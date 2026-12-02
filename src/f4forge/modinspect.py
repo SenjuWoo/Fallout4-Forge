@@ -39,6 +39,24 @@ CATEGORIES = [
 ]
 
 
+MARKERS = ("meshes/", "textures/", "materials/", "scripts/", "sound/", "music/", "interface/", "f4se/", "mcm/",
+           "strings/", "tools/", "vis/", "aaf/", "data/")
+
+
+def _option_relative(rel: str) -> str:
+    """In a FOMOD source tree (Core/Meshes/x.nif, Option A/Data/x.esp) drop the option folders in front of the
+    Data-relative part, so the file is counted by what it is."""
+    parts = rel.split("/")
+    for i in range(len(parts)):
+        tail = "/".join(parts[i:])
+        low = tail.lower()
+        if low.startswith("data/"):
+            return tail[5:]
+        if low.startswith(MARKERS) or (i == len(parts) - 1 and Path(low).suffix in PLUGIN_EXT + (".ba2",)):
+            return tail
+    return rel
+
+
 def _category(rel: str) -> str:
     r = rel.lower()
     e = Path(r).suffix
@@ -163,6 +181,7 @@ def _fomod(view) -> dict | None:
 
 
 def _walk(data: Path, load_order: set[str] | None, view_root: Path) -> dict:
+    fomod_tree = any(p.name.lower() == "fomod" and p.is_dir() for p in view_root.iterdir())
     cats, sizes = Counter(), Counter()
     plugins, archives, dlls, psc_only = [], [], [], []
     pex = set()
@@ -177,6 +196,8 @@ def _walk(data: Path, load_order: set[str] | None, view_root: Path) -> dict:
         except ValueError:
             rel = "../" + p.relative_to(view_root).as_posix()
         c = _category(rel)
+        if fomod_tree and c == "other":
+            c = _category(_option_relative(rel))
         cats[c] += 1
         sizes[c] += p.stat().st_size
         if c == "plugins":
@@ -259,8 +280,12 @@ def inspect(target: str, game_root: Path | None) -> dict:
         tmp = Path(tempfile.mkdtemp(prefix="f4f-inspect-"))
         try:
             if p.suffix.lower() == ".zip":
-                with zipfile.ZipFile(p) as zf:
-                    zf.extractall(tmp)
+                try:
+                    with zipfile.ZipFile(p) as zf:
+                        zf.extractall(tmp)
+                except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as e:
+                    raise ForgeError(f"cannot unpack {p.name}: {e}", "check the archive (damaged, encrypted or an "
+                                     "unsupported compression); 7-Zip may open what zipfile cannot")
                 how = "zipfile"
             else:
                 how = _unpack(p, tmp)

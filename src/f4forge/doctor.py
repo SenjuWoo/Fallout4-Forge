@@ -120,7 +120,7 @@ def run(explicit_game: str | None = None) -> tuple[dict, int]:
     home["workspace_root"] = {"path": ws, "exists": bool(ws and Path(ws).is_dir()),
                               "workspace_md": bool(ws and (Path(ws) / "WORKSPACE.md").is_file())}
     # Writes from a packaged app's shell can land in that app's LocalCache instead of the forge home (redirect.py).
-    rd = redirect.check(home_dir())
+    rd = redirect.home_check(home_dir())
     if rd["redirected"]:
         rd["fix"] = "run f4forge from a terminal the packaged app did not start, or set F4FORGE_HOME outside %LOCALAPPDATA%"
     home["redirect"] = rd

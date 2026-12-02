@@ -1874,5 +1874,63 @@ class PatchWorkerTests(WorkerTests):
         self.assertTrue(v["ok"], v)
 
 
+class VerifierFixTests(RedirectStateTests):
+    """Regressions from the S01-S03 review: doctor and tools pin use the per-home check, bad plan files and
+    archives are named failures, \\\\?\\ paths cannot slip past the patch-target guard, FOMOD option folders count."""
+
+    def test_doctor_uses_home_check(self):
+        os.environ["F4FORGE_HOME"] = str(self.lad / "Fallout4Forge")
+        self._redirected()
+        code, out = run_cli("doctor")
+        self.assertTrue(out["home"]["redirect"]["redirected"])
+        self.assertIn("fix", out["home"]["redirect"])
+
+    def test_tools_pin_is_gated(self):
+        from f4forge import tools
+        from f4forge.util import ForgeError
+        os.environ["F4FORGE_HOME"] = str(self.lad / "Fallout4Forge")
+        self._redirected()
+        lock = tools.load_lock()
+        tid = next(t["id"] for t in lock["tools"] if t["kind"] == "github_release")
+        with self.assertRaises(ForgeError) as cm:
+            tools.pin(tid)
+        self.assertIn("tools pin", str(cm.exception))
+
+    def test_check_on_missing_or_broken_plan(self):
+        code, out = run_cli("records", "patch", str(self.tmp / "nope.json"), "--check")
+        self.assertEqual((code, out["ok"]), (1, False))
+        broken = write(self.tmp / "broken.json", "{not json")
+        code, out = run_cli("records", "patch", str(broken), "--check")
+        self.assertEqual((code, out["ok"]), (1, False))
+        self.assertIn("cannot read the plan", out["errors"][0]["message"])
+
+    def test_corrupt_zip_is_a_named_failure(self):
+        bad = write(self.tmp / "bad.zip", b"this is not a zip")
+        code, out = run_cli("mod", "inspect", str(bad))
+        self.assertEqual(code, 2, out)
+        self.assertIn("cannot unpack", out["error"])
+
+    def test_guard_sees_through_extended_paths(self):
+        from f4forge import patchplan
+        plan = write(self.tmp / "p.json", json.dumps({"schema": patchplan.SCHEMA, "operations": [
+            {"op": "new", "type": "KYWD", "edid": "X"}]}))
+        if os.name == "nt":
+            sneaky = "\\\\?\\" + str((self.game / "Data" / "Evil.esp").resolve())
+            code, out = run_cli("records", "patch", str(plan), "--target", sneaky)
+            self.assertEqual(code, 2, out)
+            self.assertIn("never writes plugins there", out["error"])
+
+    def test_fomod_option_folders_are_counted(self):
+        src = self.tmp / "FomodTree"
+        write(src / "fomod" / "ModuleConfig.xml", "<config><moduleName>T</moduleName></config>")
+        write(src / "Core" / "Meshes" / "a.nif", b"x")
+        make_full_plugin(src / "Option A" / "Data" / "Opt.esp")
+        write(src / "Option B" / "Textures" / "b_d.dds", b"x")
+        code, out = run_cli("mod", "inspect", str(src))
+        self.assertEqual([p["name"] for p in out["plugins"]], ["Opt.esp"], out["categories"])
+        self.assertIn("meshes", out["categories"])
+        self.assertIn("textures", out["categories"])
+
+
 if __name__ == "__main__":
     unittest.main()

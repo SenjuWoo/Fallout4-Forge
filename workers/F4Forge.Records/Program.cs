@@ -444,10 +444,11 @@ internal static class Program
                 var changes = new JsonArray();
                 if (op["set"] is JsonObject set)
                     foreach (var (path, value) in set) { SetPath(rec, path, value); changes.Add($"set {path}"); }
-                if (op["add"] is JsonObject add)
-                    foreach (var (path, value) in add) changes.Add($"add {path}: {EditList(rec, path, value, true)}");
+                // remove before add, so one operation can replace an entry (remove the Reference, add it anew)
                 if (op["remove"] is JsonObject rem)
                     foreach (var (path, value) in rem) changes.Add($"remove {path}: {EditList(rec, path, value, false)}");
+                if (op["add"] is JsonObject add)
+                    foreach (var (path, value) in add) changes.Add($"add {path}: {EditList(rec, path, value, true)}");
                 var o = Brief(rec);
                 o["op"] = kind;
                 o["changes"] = changes;
@@ -456,6 +457,14 @@ internal static class Program
             catch (Failure f)
             {
                 throw new Failure($"operation {i} ({kind}): {f.Message}", f.Fix);
+            }
+            catch (Exception e) when (e is InvalidOperationException or FormatException or InvalidCastException
+                                      or ArgumentException or OverflowException or TargetInvocationException)
+            {
+                // A value of the wrong type for its field (text for a number, an unknown enum name): a plan
+                // error, not a worker bug.
+                throw new Failure($"operation {i} ({kind}): {e.GetBaseException().Message}",
+                                  "check the value type against the field as f4forge plugin export shows it");
             }
         }
         Write(mod, target, mods);

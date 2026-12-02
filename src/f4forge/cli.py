@@ -108,8 +108,6 @@ def cmd_ba2(args):
     from pathlib import Path
 
     from . import ba2
-    from .home import home_dir
-    from .util import save_json
     if args.action == "verify":
         targets = [Path(t) for t in args.targets]
         if args.all_installed:
@@ -244,12 +242,22 @@ def _project_plugin_target(args):
 def _guard_patch_target(target, game_root):
     """Patch targets live in a project or workspace: never in the game's Data folder or a Vortex staging folder
     (Vortex hardlinks one into the other, so an edit there rewrites both)."""
+    import os
+
     from . import vortex
     from .util import ci_child
-    t = target.resolve()
+
+    def norm(p) -> str:
+        s = str(p)
+        for pre in ("\\\\?\\UNC\\", "\\\\?\\", "\\\\.\\"):
+            if s.startswith(pre):
+                s = ("\\\\" if "UNC" in pre else "") + s[len(pre):]
+        return os.path.normcase(os.path.realpath(s))
+    t = norm(target)
     roots = [r for r in (ci_child(game_root, "Data"), vortex.staging_root(game_root)) if r]
     for r in roots:
-        if r.resolve() == t.parent or r.resolve() in t.parents:
+        base = norm(r).rstrip("\\/")
+        if t == base or t.startswith(base + os.sep):
             raise ForgeError(f"{target} is inside {r}; the forge never writes plugins there",
                              "write the patch into a project or the workspace, then deploy or install it")
 
@@ -264,7 +272,10 @@ def _records_patch(args, game_root, plugins):
     plan_path = Path(args.formkey)
     if args.check:
         from .util import load_json
-        errs = patchplan.validate(load_json(plan_path))
+        try:
+            errs = patchplan.validate(load_json(plan_path))
+        except (OSError, ValueError) as e:
+            errs = [{"operation": 0, "message": f"cannot read the plan: {e}", "fix": "a plan is a JSON file"}]
         return {"plan": str(plan_path), "ok": not errs, "errors": errs, "schema": patchplan.SCHEMA}, (0 if not errs else 1)
     plan = patchplan.load(plan_path)
     if args.target:
@@ -276,6 +287,10 @@ def _records_patch(args, game_root, plugins):
     _guard_patch_target(target, game_root)
     if plugins is None:
         named = [n for n in patchplan.plugins_named(plan) if n.lower() != target.name.lower()]
+        if named and target.is_file():
+            # An existing target keeps its masters; the worker needs all of them in the load order.
+            from .plugin import read_header
+            named += [m for m in read_header(target)["masters"] if m.lower() not in {x.lower() for x in named}]
         plugins = named or None
     req = {"verb": "patch", **R.base_request(game_root, plugins), "target": str(target),
            "operations": plan["operations"], "light": bool(plan.get("light") or args.light)}
