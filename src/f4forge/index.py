@@ -8,7 +8,7 @@ import json
 import time
 from pathlib import Path
 
-from .home import home_dir
+from .home import home_dir, require_writable
 from .util import ForgeError, ci_child, save_json
 
 _ASSETS: dict[str, set] = {}
@@ -88,6 +88,7 @@ def build_records(game_root: Path) -> dict:
 
 
 def build(game_root: Path, records: bool = True) -> dict:
+    require_writable("index")
     out = {"assets": build_assets(game_root)}
     out["scripts"] = build_scripts(game_root)
     if records:

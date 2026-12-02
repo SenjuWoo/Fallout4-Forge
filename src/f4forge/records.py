@@ -10,7 +10,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from .home import home_dir
+from .home import home_dir, require_writable
 from .util import ForgeError, run, save_json, sha256_file
 
 WORKER = "F4Forge.Records"
@@ -55,6 +55,7 @@ def status() -> dict:
 
 
 def build() -> dict:
+    require_writable("worker build")
     if not shutil.which("dotnet"):
         raise ForgeError("the .NET SDK is not on PATH", "install the .NET 9 SDK or newer, then: f4forge worker build")
     src = source_dir()

@@ -83,15 +83,24 @@ def cmd_facts(args):
     return facts(" ".join(args.query) if args.query else None), 0
 
 
+def _home_report(name: str, rows) -> str:
+    """Write a full report under <forge home>/reports; in a redirected process say where it was not written."""
+    from . import redirect
+    from .home import home_dir
+    from .util import save_json
+    full = home_dir() / "reports" / name
+    why = redirect.home_write_block(home_dir())
+    if why:
+        return f"not written ({why})"
+    save_json(full, rows)
+    return str(full)
+
+
 def cmd_game(args):
     from .game import report
     out = report(args.game, archives=args.archives, plugins=args.plugins)
     if args.archives:
-        from .home import home_dir
-        from .util import save_json
-        full = home_dir() / "reports" / "archives.json"
-        save_json(full, out["archives"].pop("files"))
-        out["archives"]["full_list"] = str(full)
+        out["archives"]["full_list"] = _home_report("archives.json", out["archives"].pop("files"))
     return out, 0
 
 
@@ -112,8 +121,7 @@ def cmd_ba2(args):
             raise ForgeError("ba2 verify needs archives or --all-installed", "f4forge ba2 verify --all-installed")
         rows = [ba2.verify(p, args.sample) for p in targets]
         bad = [r for r in rows if not r["ok"]]
-        full = home_dir() / "reports" / "ba2-verify.json"
-        save_json(full, rows)
+        full = _home_report("ba2-verify.json", rows)
         by = {}
         for r in rows:
             if r["ok"]:
@@ -334,8 +342,7 @@ def cmd_material(args):
     if not targets:
         raise ForgeError("material verify needs an archive or --all-installed", "f4forge material verify --all-installed")
     rows = [r for r in (bgsm.roundtrip_archive(t) for t in targets) if r["materials"]]
-    full = home_dir() / "reports" / "material-roundtrip.json"
-    save_json(full, rows)
+    full = _home_report("material-roundtrip.json", rows)
     total = sum(r["materials"] for r in rows)
     same = sum(r["byte_identical"] for r in rows)
     jt = sum(r.get("json_text", 0) for r in rows)
@@ -900,7 +907,10 @@ def parser() -> argparse.ArgumentParser:
 
 def _log(argv, code, seconds):
     try:
+        from . import redirect
         from .home import home_dir
+        if redirect.home_write_block(home_dir()):
+            return  # a log line written here would land in a packaged app's LocalCache (redirect.py)
         d = home_dir() / "logs"
         d.mkdir(parents=True, exist_ok=True)
         with open(d / "f4forge.log", "a", encoding="utf-8") as f:

@@ -49,25 +49,35 @@ def _localcache_family(path: Path, local_appdata: Path) -> str | None:
     return None
 
 
-def probe(local_appdata: Path, mkdir: Callable[[Path], None] | None = None) -> str | None:
-    """Make and remove a uniquely named folder under local_appdata; return the package family whose LocalCache
-    received it, or None when the write stayed where it was asked to go."""
+def probe(local_appdata: Path, mkdir: Callable[[Path], None] | None = None, root: Path | None = None,
+          area: str = "Local", rel: str = "") -> str | None:
+    """Make and remove a uniquely named folder in root (default local_appdata); return the package family whose
+    LocalCache/<area>/<rel> received it, or None when the write stayed where it was asked to go. rel is root's
+    path below %LOCALAPPDATA% (area Local) or %APPDATA% (area Roaming); the package folders live under
+    %LOCALAPPDATA%."""
     packages = local_appdata / "Packages"
-    if not local_appdata.is_dir() or not packages.is_dir():
+    root = root or local_appdata
+    if not root.is_dir() or not packages.is_dir():
         return None
     name = f".f4forge-redirect-probe-{uuid.uuid4().hex[:12]}"
-    target = local_appdata / name
+    target = root / name
     (mkdir or (lambda p: p.mkdir()))(target)
     hit = None
     try:
         for fam in packages.iterdir():
-            mirror = fam / "LocalCache" / "Local" / name
+            mirror = fam / "LocalCache" / area / rel / name
             if mirror.is_dir():
                 hit = fam.name
-                try:
-                    mirror.rmdir()
-                except OSError:
-                    pass
+                # Remove the probe and any now-empty folders the redirected write created above it, up to
+                # LocalCache/<area>; a folder that holds anything else stops the walk (rmdir fails).
+                stop = fam / "LocalCache" / area
+                d = mirror
+                while d != stop and stop in d.parents:
+                    try:
+                        d.rmdir()
+                    except OSError:
+                        break
+                    d = d.parent
                 break
     finally:
         try:
@@ -111,6 +121,74 @@ def check(home: Path | None = None, run_probe: bool = True) -> dict:
             hit = None
     reasons = evaluate(package_rc(), home, lad, hit)
     return {"redirected": bool(reasons), "reasons": reasons, "home": str(home)}
+
+
+def _appdata_roots() -> list[Path]:
+    return [Path(os.environ[k]) for k in ("LOCALAPPDATA", "APPDATA") if os.environ.get(k)]
+
+
+def _inside(path: Path, base: Path) -> bool:
+    h, b = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(base))
+    return h == b or h.startswith(b.rstrip("\\/") + os.sep)
+
+
+def probe_home(home: Path, mkdir: Callable[[Path], None] | None = None) -> str | None:
+    """Probe at the forge home itself: write next to its nearest existing folder and look for the mirror at the
+    same relative path in a package LocalCache. Exact per path: %LOCALAPPDATA%\\Temp, for one, is not redirected
+    even where a new top-level %LOCALAPPDATA% folder is (measured 2026-12-01)."""
+    lad = Path(os.environ["LOCALAPPDATA"]) if os.environ.get("LOCALAPPDATA") else None
+    if not lad:
+        return None
+    for key, area in (("LOCALAPPDATA", "Local"), ("APPDATA", "Roaming")):
+        base = Path(os.environ[key]) if os.environ.get(key) else None
+        if base and _inside(home, base):
+            anchor = Path(os.path.abspath(home))
+            while not anchor.is_dir() and _inside(anchor.parent, base) and anchor != anchor.parent:
+                anchor = anchor.parent
+            if not anchor.is_dir():
+                return None
+            rel = os.path.relpath(anchor, os.path.abspath(base))
+            return probe(lad, mkdir=mkdir, root=anchor, area=area, rel="" if rel == "." else rel)
+    return None
+
+
+def home_check(home: Path) -> dict:
+    """Live check for writes into this forge home (used by every forge-home writer)."""
+    lad = Path(os.environ["LOCALAPPDATA"]) if os.environ.get("LOCALAPPDATA") else None
+    fam = _localcache_family(home, lad) if lad else None
+    try:
+        hit = None if fam else probe_home(home)
+    except OSError:
+        hit = None
+    reasons = evaluate(package_rc(), home, lad, hit)
+    return {"redirected": bool(reasons), "reasons": reasons, "home": str(home)}
+
+
+def home_affected(home: Path, roots: list[Path]) -> bool:
+    """Only a forge home under %LOCALAPPDATA% or %APPDATA% can be redirected; anywhere else writes land as asked."""
+    h = os.path.normcase(os.path.abspath(home))
+    for r in roots:
+        base = os.path.normcase(os.path.abspath(r))
+        if h == base or h.startswith(base.rstrip("\\/") + os.sep):
+            return True
+    return False
+
+
+_BLOCK: dict = {}
+
+
+def home_write_block(home: Path) -> str | None:
+    """The one-line reason this process must not write the forge home, or None. Probed once per process and home."""
+    key = str(home)
+    if key not in _BLOCK:
+        _BLOCK[key] = None
+        if home_affected(home, _appdata_roots()):
+            res = home_check(home)
+            if res["redirected"]:
+                _BLOCK[key] = (f"this process writes %LOCALAPPDATA% into a packaged app's LocalCache, so forge-home "
+                               f"state written here would be invisible to every other program "
+                               f"[{'; '.join(r['detail'] for r in res['reasons'])}]")
+    return _BLOCK[key]
 
 
 def main() -> int:

@@ -201,3 +201,30 @@ started through WMI (Win32_Process.Create), which sees the real folders.
 | C01 | Find why Caprica fails on installed/ObjectReference.psc | complete | - | cmd:Caprica.exe with varied import lists | the cache root (flags folder) was the last import; Caprica scans it recursively and reached the unpatched installed/ copy (fatal 'Parent'). Without the root the next error was 'Var x = None' in ScriptObject.psc; first import wins for plain duplicates |
 | C02 | Fix with failing tests first | complete | C01 | cmd:python tests/run_tests.py | 2 new tests failed first (root in -i; overlay lacked ScriptObject), then pass; suite 97 tests |
 | C03 | Verify on the installed cache, release 0.1.4 | complete | C02 | cmd:f4forge papyrus compile --compiler caprica | unpackaged: sources build 0, overlay ObjectReference + ScriptObject, Caprica Quest smoke 5/5 ok with .pex, ObjectReference smoke 0, official 0, selftest 0; cmd:python tests/run_tests.py @ 30ac32c exit=0 (97 tests); CI 14/14 success on 30ac32c; Fallout4-Forge-0.1.4-source.zip sha256 4d25cfd2...ac9947 matched; zip install (temp home, unpackaged) exit 0, launcher 0.1.4; live doctor 0; alerts 0/0/0 |
+
+## 0.2.0 - make, edit and patch any mod
+
+Goal: parity of purpose with the owner's Skyrim forge (115 commands, 75 MCP tools), judged by jobs on real mods,
+not by command count. Each Verify runs on a real mod from the Vortex corpus or the installed game, with output in
+the workspace; tests stay synthetic. Installed-cache and forge-home commands run from an unpackaged process.
+
+Facts found while planning: Vortex deploys by hardlink (`Data/vortex.deployment.json`, `hardlink_activator`,
+32649 files; a Data file and its staging file are the same file), so an edit in Data rewrites the staging copy and
+every edit or clean job works on a sandbox copy. No `.seq` file exists in the game or in 478 staged mods: Fallout 4
+has no SEQ step.
+
+| ID | Task | Status | Depends on | Verify | Evidence |
+|---|---|---|---|---|---|
+| S01 | Redirect-safe state: commands that write the forge home stop with one line in a redirected process (unless F4FORGE_HOME is outside %LOCALAPPDATA%); the invocation log is skipped there; the guard also probes Roaming | pending | - | cmd:python tests/run_tests.py; a state-writing command from the agent shell leaves nothing in the package LocalCache | - |
+| S02 | Existing mod as input: `mod inspect <folder|zip|Vortex mod name>` (plugins, BA2 contents, scripts, meshes, textures, configs, FOMOD) and `vortex` (staged mods, file owner from vortex.deployment.json, deploy method) | pending | S01 | cmd:f4forge mod inspect on 3 staged mods (loose, BA2, FOMOD archive); cmd:f4forge vortex owner <file> | - |
+| S03 | Record edit and patch: prove override -> export -> YAML edit -> build -> validate on an installed record; add a plan-driven `records patch` and leveled-list merge for records several mods override | pending | S02 | cmd:f4forge records patch <plan> producing a plugin that validates and loads in the worker | - |
+| S04 | FO4Edit jobs on a sandbox copy: `xedit clean` (quick auto clean) and `xedit script` | pending | S02 | cmd:f4forge xedit clean on a staged plugin copy; ITM/UDR counts reported; original untouched (hash) | - |
+| S05 | Builders from plans: RobCo Patcher INI, Base Object Swapper *_SWAP.ini, MCM config | pending | S01 | own validators pass on built output; installed corpus still validates | - |
+| S06 | FOMOD: plan -> build -> test-install into a sandbox tree | pending | S02 | cmd:f4forge fomod test-install on a built package and on a staged FOMOD mod | - |
+| S07 | MCP server generated from the CLI parser (stdio), read-only/write annotations, approval for writes; registration following the bundle convention; spawn context measured | pending | S01-S06 | MCP initialize + tools/list + tools/call doctor from a client; companion manifest mcp true | - |
+| S08 | Release 0.2.0: docs, skill, version, gate, CI, release, install, doctor | pending | S07 | cmd:gh release view v0.2.0; doctor 0 unpackaged | - |
+
+Left out on purpose: SEQ (no Fallout 4 equivalent, see above), DeadMesh, SPID/KID/SkyPatcher (Skyrim frameworks;
+the Fallout 4 counterparts are RobCo Patcher and Base Object Swapper, S05), MO2 profiles (Vortex is this PC's
+manager), Synthesis (Fallout 4 support not verified), and the architect/quality/performance/maintain/GUI layer,
+which makes no mod.

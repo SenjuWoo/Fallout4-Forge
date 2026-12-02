@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 
 from . import pe
-from .home import config_value, home_dir
+from .home import config_value, home_dir, require_writable
 from .util import PKG_DIR, ForgeError, load_json, run, save_json, sha256_file
 
 LOCK_NAME = "tools.lock.json"
@@ -479,6 +479,7 @@ def sync(lock: dict | None = None, root: Path | None = None, only: list[str] | N
     if not approve:
         return {"dry_run": True, "tools_root": str(root), "actions": actions, "errors": errors,
                 "hint": "rerun with --approve to download and install"}
+    require_writable("tools sync --approve")
     root.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     downloads = 0

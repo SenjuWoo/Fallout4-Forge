@@ -14,7 +14,7 @@ import shutil
 import time
 from pathlib import Path
 
-from .home import home_dir
+from .home import home_dir, require_writable
 from .util import ForgeError, ci_child, save_json, sha256_file
 
 
@@ -66,6 +66,7 @@ def deploy(root: Path, game_root: Path | None, approve: bool = False, force: boo
     if not approve:
         out["hint"] = "rerun with --approve to copy (a mod manager's next deployment may revert direct Data changes)"
         return out
+    require_writable("deploy --approve")
     if refused and not force:
         raise ForgeError(f"{len(refused)} file(s) exist that this project did not deploy", "review them, or pass --force")
     backup = home_dir() / "deploy" / "backups" / m["id"] / time.strftime("%Y%m%d-%H%M%S")
@@ -129,6 +130,7 @@ def undeploy(root: Path, game_root: Path | None, approve: bool = False, to: str 
     out = {"project": m["id"], "target": str(target), "dry_run": not approve, "actions": plan, "skipped_changed": skipped}
     if not approve:
         return out
+    require_writable("undeploy --approve")
     for a in plan:
         dst = target / a["file"]
         info = rec["files"][a["file"]]

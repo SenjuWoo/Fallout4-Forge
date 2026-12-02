@@ -15,7 +15,7 @@ import shutil
 import time
 from pathlib import Path
 
-from .home import home_dir
+from .home import home_dir, require_writable
 from .util import ForgeError, ci_child, ci_path, run, save_json, sha256_file
 
 PRECOMBINE_FOLLOWUPS = ["-CompressPSG:{plugin}", "-BuildCDX:{plugin}"]
@@ -82,6 +82,7 @@ def run_job(kind: str, game_root: Path, plugin: str, approve: bool, mode: str = 
     if not approve:
         out["hint"] = "review the argv, back up the plugin, then rerun with --approve (long-running; the CK may show a window)"
         return out
+    require_writable("ck --approve")
     data = ci_child(game_root, "Data")
     before = _snapshot(data)
     runs = []
@@ -127,6 +128,7 @@ def ckpe_install(game_root: Path, approve: bool) -> dict:
     if not approve:
         out["hint"] = "rerun with --approve; existing files are backed up and f4forge ck ckpe-uninstall --approve restores them"
         return out
+    require_writable("ck ckpe-install --approve")
     backup = home_dir() / "ckpe-backup" / time.strftime("%Y%m%d-%H%M%S")
     rec = {"installed": [], "backups": {}, "backup_dir": str(backup), "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
     for p in files:
@@ -153,6 +155,7 @@ def ckpe_uninstall(game_root: Path, approve: bool) -> dict:
     out = {"remove": [r["file"] for r in rec["installed"]], "restore": list(rec["backups"]), "dry_run": not approve}
     if not approve:
         return out
+    require_writable("ck ckpe-uninstall --approve")
     skipped = []
     for r in rec["installed"]:
         dest = game_root / r["file"]

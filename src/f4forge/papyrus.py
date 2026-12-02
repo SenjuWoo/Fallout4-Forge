@@ -182,6 +182,8 @@ def f4se_scripts(game_root: Path | None, vanilla_dir: Path) -> tuple[Path | None
 
 def build_sources(game_root: Path, route: str = "auto", sample: int | None = None) -> dict:
     from . import game as G
+    from .home import require_writable
+    require_writable("papyrus sources build")
     t = time.time()
     ck = G.creation_kit(game_root)
     zips = {k: ci_path(game_root, v) for k, v in G.data()["creation_kit"]["source_zips"].items()}

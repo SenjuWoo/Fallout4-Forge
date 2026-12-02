@@ -77,3 +77,8 @@ Settled during planning (PLAN.md, D1-D15). Not reopened by the build.
   saw two different folders. The installer guard therefore decides on the effect (a probe write), with the
   package API and a LocalCache path check as extra signals, and `-AllowRedirected` as the explicit override
   (a gate, not a ban). The desktop app's Terminal panel measured clean.
+- B21 (0.2.0 S01) Forge-home writers (config --set, index, papyrus sources build, worker build, tools sync,
+  deploy/undeploy, ck jobs, home reports) check the forge home itself before writing: a probe folder made in the
+  home's nearest existing folder must not reappear at the same relative path in a package LocalCache. Measured:
+  writes into the existing real home and into %LOCALAPPDATA%\Temp are not redirected; a new top-level
+  %LOCALAPPDATA% folder is. A blocked process gets one line and a fix; the invocation log is skipped there.

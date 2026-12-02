@@ -1590,5 +1590,105 @@ class RedirectGuardTests(unittest.TestCase):
         self.assertNotIn("== virtual environment", p.stdout)
 
 
+class RedirectStateTests(Base):
+    """0.2.0: forge-home writers stop in a redirected process; the log is skipped; Roaming is probed too."""
+
+    def setUp(self):
+        super().setUp()
+        from f4forge import redirect
+        self.r = redirect
+        self._saved = {k: os.environ.get(k) for k in ("LOCALAPPDATA", "APPDATA")}
+        self.lad = self.tmp / "Local"
+        (self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local").mkdir(parents=True)
+        (self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Roaming").mkdir(parents=True)
+        self.roam = self.tmp / "Roaming"
+        self.roam.mkdir()
+        os.environ["LOCALAPPDATA"], os.environ["APPDATA"] = str(self.lad), str(self.roam)
+        self._check = redirect.home_check
+        redirect._BLOCK.clear()
+
+    def tearDown(self):
+        self.r.home_check = self._check
+        self.r._BLOCK.clear()
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        super().tearDown()
+
+    def _redirected(self):
+        self.r.home_check = lambda home=None: {"redirected": True, "home": str(home),
+                                                          "reasons": [{"kind": "write_redirected", "detail": "test"}]}
+
+    def test_probe_roaming(self):
+        mirror = self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Roaming"
+
+        def virtual_mkdir(p: Path):
+            p.mkdir()
+            (mirror / p.name).mkdir()
+        self.assertEqual(self.r.probe(self.lad, mkdir=virtual_mkdir, root=self.roam, area="Roaming"), "Some.App_abc")
+        self.assertEqual(list(self.roam.iterdir()), [])
+        self.assertIsNone(self.r.probe(self.lad, root=self.roam, area="Roaming"))
+
+    def test_probe_home_is_exact_per_path(self):
+        # A home below an unredirected subfolder (like %LOCALAPPDATA%\\Temp) probes clean; a home whose folder is
+        # mirrored in the package LocalCache at the same relative path probes redirected.
+        temp_home = self.lad / "Temp" / "case" / "home"
+        (self.lad / "Temp" / "case").mkdir(parents=True)
+        self.assertIsNone(self.r.probe_home(temp_home))
+        mirror = self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local" / "Fallout4Forge"
+        mirror.mkdir()
+        home_ = self.lad / "Fallout4Forge"
+        home_.mkdir()
+
+        def virtual_mkdir(p: Path):
+            p.mkdir()
+            (mirror / p.name).mkdir()
+        self.assertEqual(self.r.probe_home(home_, mkdir=virtual_mkdir), "Some.App_abc")
+        self.assertEqual(list(home_.iterdir()), [])
+        self.assertIsNone(self.r.probe_home(self.tmp / "outside"))
+
+    def test_probe_cleans_folders_it_caused(self):
+        mirror_root = self.lad / "Packages" / "Some.App_abc" / "LocalCache" / "Local"
+        home_ = self.lad / "Fallout4Forge"
+        home_.mkdir()
+
+        def virtual_mkdir(p: Path):
+            p.mkdir()
+            (mirror_root / "Fallout4Forge" / p.name).mkdir(parents=True)  # redirection creates the parent too
+        self.assertEqual(self.r.probe_home(home_, mkdir=virtual_mkdir), "Some.App_abc")
+        self.assertFalse((mirror_root / "Fallout4Forge").exists())
+        self.assertTrue(mirror_root.is_dir())
+
+    def test_home_affected(self):
+        self.assertTrue(self.r.home_affected(self.lad / "Fallout4Forge", [self.lad, self.roam]))
+        self.assertTrue(self.r.home_affected(self.roam / "x", [self.lad, self.roam]))
+        self.assertFalse(self.r.home_affected(self.tmp / "elsewhere", [self.lad, self.roam]))
+        self.assertFalse(self.r.home_affected(self.tmp / "LocalX", [self.lad]))
+
+    def test_config_set_stops_when_redirected(self):
+        os.environ["F4FORGE_HOME"] = str(self.lad / "Fallout4Forge")
+        self._redirected()
+        code, out = run_cli("config", "--set", "tools_root=" + str(self.tmp))
+        self.assertEqual(code, 2, out)
+        self.assertIn("writes the forge home", out["error"])
+        self.assertIn("did not start", out["fix"])
+        self.assertFalse((self.lad / "Fallout4Forge").exists(), "nothing written: no config, no log")
+
+    def test_home_outside_appdata_is_never_blocked(self):
+        self._redirected()  # F4FORGE_HOME stays under self.tmp (outside both roots)
+        code, out = run_cli("config", "--set", "tools_root=" + str(self.tmp))
+        self.assertEqual(code, 0, out)
+        self.assertTrue((Path(os.environ["F4FORGE_HOME"]) / "logs" / "f4forge.log").is_file())
+
+    def test_read_only_command_runs_and_skips_log(self):
+        os.environ["F4FORGE_HOME"] = str(self.lad / "Fallout4Forge")
+        self._redirected()
+        code, out = run_cli("facts")
+        self.assertEqual(code, 0)
+        self.assertFalse((self.lad / "Fallout4Forge").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

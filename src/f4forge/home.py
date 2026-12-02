@@ -23,6 +23,16 @@ def home_dir() -> Path:
     return Path.home() / ".cache" / "fallout4-forge"
 
 
+def require_writable(what: str) -> None:
+    """Stop before writing forge-home state from a redirected process (redirect.py). The fix names both ways out."""
+    from . import redirect
+    why = redirect.home_write_block(home_dir())
+    if why:
+        raise ForgeError(f"{what} writes the forge home, and {why}",
+                         "run it from a terminal the Claude desktop app did not start, or set F4FORGE_HOME to a "
+                         "folder outside %LOCALAPPDATA%")
+
+
 def config_path() -> Path:
     return home_dir() / "config.json"
 
@@ -48,6 +58,7 @@ def set_config(pairs: dict[str, str | None]) -> dict:
     bad = [k for k in pairs if k not in CONFIG_KEYS]
     if bad:
         raise ForgeError(f"unknown config key(s): {', '.join(bad)}", f"known keys: {', '.join(CONFIG_KEYS)}")
+    require_writable("config --set")
     cfg = load_config()
     for k, v in pairs.items():
         if v:
