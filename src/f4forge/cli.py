@@ -189,6 +189,40 @@ def cmd_loadorder(args):
     return r, (1 if r["missing_masters"] or r["missing_files"] else 0)
 
 
+def _game_or_none(arg):
+    from .game import find_game
+    try:
+        return find_game(arg)[0]
+    except ForgeError:
+        return None
+
+
+def cmd_mod(args):
+    from . import modinspect
+    r = modinspect.inspect(args.target, _game_or_none(args.game))
+    return r, (0 if r["ok"] else 1)
+
+
+def cmd_vortex(args):
+    from . import vortex
+    game_root = _game_or_none(args.game)
+    if args.action == "status":
+        if not game_root:
+            raise ForgeError("no Fallout 4 install found", "pass --game")
+        return vortex.status(game_root), 0
+    if args.action == "mods":
+        return vortex.mods(game_root, args.filter, args.limit), 0
+    if not args.what:
+        raise ForgeError(f"vortex {args.action} needs an argument", f"f4forge vortex {args.action} <path or mod name>")
+    if not game_root:
+        raise ForgeError("no Fallout 4 install found", "pass --game")
+    if args.action == "owner":
+        r = vortex.owner(game_root, args.what, like=args.like, limit=args.limit)
+        return r, (0 if r["count"] else 1)
+    mod = vortex.find_mod(game_root, args.what)
+    return {"mod": mod.name, **vortex.lost_files(game_root, mod)}, 0
+
+
 def cmd_worker(args):
     from . import records as R
     if args.action == "build":
@@ -890,6 +924,17 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--script", help="new QUST: attach this Papyrus script (VMAD)")
     s.add_argument("--start-enabled", action="store_true", help="new QUST: Start Game Enabled")
     s.add_argument("--project", help="project folder (default: current folder or a parent with f4forge.json)")
+    s = add("mod", cmd_mod, "inspect any existing mod (folder, zip/7z/rar, or staged Vortex mod name): plugins, BA2, "
+            "assets, scripts, configs validated, FOMOD, files lost to other mods (read-only)")
+    s.add_argument("action", choices=["inspect"])
+    s.add_argument("target", help="mod folder, archive, or part of a staged Vortex mod name")
+    s = add("vortex", cmd_vortex, "Vortex (read-only): status, mods [--filter], owner <Data path> [--like], "
+            "lost <mod> (files another mod deployed instead)")
+    s.add_argument("action", choices=["status", "mods", "owner", "lost"])
+    s.add_argument("what", nargs="?", help="owner: a Data-relative path; lost: a staged mod name")
+    s.add_argument("--filter", help="mods: only names containing this text")
+    s.add_argument("--like", action="store_true", help="owner: substring match instead of the exact path")
+    s.add_argument("--limit", type=int, default=500)
     s = add("loadorder", cmd_loadorder, "active load order: implicit masters, Creation Club, plugins.txt, missing masters")
     s.add_argument("--plugins-txt", help="plugins.txt to read (default: %%LOCALAPPDATA%%\\Fallout4\\plugins.txt)")
     s.add_argument("--full", action="store_true", help="list the whole order")

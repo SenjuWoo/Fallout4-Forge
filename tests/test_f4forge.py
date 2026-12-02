@@ -1690,5 +1690,83 @@ class RedirectStateTests(Base):
         self.assertFalse((self.lad / "Fallout4Forge").exists())
 
 
+class ModInspectVortexTests(Base):
+    """0.2.0 S02: an existing mod as input (folder, zip, staged Vortex mod) and Vortex ownership, read only."""
+
+    def _staging(self):
+        st = self.tmp / "staging"
+        a = st / "Mod A"
+        make_full_plugin(a / "ModA.esp")
+        write(a / "meshes" / "a" / "thing.nif", b"x")
+        write(a / "textures" / "a" / "thing_d.dds", b"x")
+        write(a / "Scripts" / "ModAQuest.pex", b"x")
+        write(a / "Scripts" / "Source" / "User" / "ModAQuest.psc", "ScriptName ModAQuest extends Quest\n")
+        make_mcm(a / "MCM" / "Config" / "ModA")
+        write(a / "ModA_SWAP.ini", "[Forms]\n0x00012345~ModA.esp|0x00067890~ModA.esp\n")
+        b = st / "Mod B"
+        write(b / "meshes" / "a" / "thing.nif", b"y")
+        files = [{"relPath": "ModA.esp", "source": "Mod A"}, {"relPath": "meshes\\a\\thing.nif", "source": "Mod B"},
+                 {"relPath": "textures\\a\\thing_d.dds", "source": "Mod A"}]
+        write(self.game / "Data" / "vortex.deployment.json", json.dumps(
+            {"deploymentMethod": "hardlink_activator", "stagingPath": str(st), "targetPath": str(self.game / "Data"),
+             "files": files}))
+        return st
+
+    def test_vortex_status_owner_lost(self):
+        self._staging()
+        code, st = run_cli("vortex", "status")
+        self.assertEqual(code, 0, st)
+        self.assertEqual((st["manifests"][0]["method"], st["manifests"][0]["files"], st["staged_mods"]),
+                         ("hardlink_activator", 3, 2))
+        self.assertIn("hardlink", st["note"])
+        code, ow = run_cli("vortex", "owner", "Data\\Meshes\\a\\THING.nif")
+        self.assertEqual((code, ow["matches"][0]["mod"]), (0, "Mod B"))
+        code, ow = run_cli("vortex", "owner", "nothing/here.nif")
+        self.assertEqual((code, ow["count"]), (1, 0))
+        code, lost = run_cli("vortex", "lost", "Mod A")
+        self.assertEqual(lost["lost_to"]["Mod B"]["files"], 1)
+        code, mods = run_cli("vortex", "mods", "--filter", "mod a")
+        self.assertEqual([m["mod"] for m in mods["mods"]], ["Mod A"])
+        self.assertEqual(mods["mods"][0]["plugins"], ["ModA.esp"])
+
+    def test_mod_inspect_staged_mod(self):
+        self._staging()
+        code, r = run_cli("mod", "inspect", "Mod A")
+        self.assertEqual(code, 0, r)
+        self.assertEqual(r["kind"], "vortex")
+        self.assertEqual([p["name"] for p in r["plugins"]], ["ModA.esp"])
+        self.assertEqual(r["plugins"][0]["missing_masters"], [])
+        for cat in ("meshes", "textures", "scripts_pex", "scripts_psc", "mcm", "plugins"):
+            self.assertIn(cat, r["categories"])
+        self.assertEqual(r["configs"]["checked"], 2, r["configs"])  # the MCM folder and the _SWAP.ini
+        self.assertEqual(r["vortex"]["lost_to"]["Mod B"]["files"], 1)
+
+    def test_mod_inspect_folder_wrapper_missing_master_and_fomod_zip(self):
+        import zipfile
+        src = self.tmp / "dl" / "Wrapped" / "Data"
+        make_full_plugin(src / "Needs.esp", masters=("Fallout4.esm", "NotInstalled.esm"))
+        write(src.parent / "fomod" / "ModuleConfig.xml",
+              "<config><moduleName>Wrapped</moduleName><requiredInstallFiles>"
+              "<folder source=\"Data\" destination=\"\"/></requiredInstallFiles>"
+              "<installSteps order=\"Explicit\"><installStep name=\"Main\"><optionalFileGroups order=\"Explicit\">"
+              "<group name=\"Pick\" type=\"SelectExactlyOne\"><plugins order=\"Explicit\">"
+              "<plugin name=\"One\"><description/><typeDescriptor><type name=\"Optional\"/></typeDescriptor></plugin>"
+              "</plugins></group></optionalFileGroups></installStep></installSteps></config>")
+        code, r = run_cli("mod", "inspect", str(src.parent))
+        self.assertEqual(r["data_root"], "Data/")
+        self.assertEqual(code, 1, r)
+        self.assertEqual(r["plugins"][0]["missing_masters"], ["NotInstalled.esm"])
+        self.assertEqual(r["fomod"]["module_name"], "Wrapped")
+        self.assertEqual(r["fomod"]["steps"][0]["groups"][0]["options"], ["One"])
+        z = self.tmp / "Wrapped.zip"
+        with zipfile.ZipFile(z, "w") as zf:
+            for p in src.parent.rglob("*"):
+                if p.is_file():
+                    zf.write(p, p.relative_to(src.parent).as_posix())
+        code, rz = run_cli("mod", "inspect", str(z))
+        self.assertEqual((rz["kind"], rz["fomod"]["module_name"]), ("zip", "Wrapped"))
+        self.assertFalse(list(Path(tempfile.gettempdir()).glob("f4f-inspect-*/Data/Needs.esp")), "temp unpack removed")
+
+
 if __name__ == "__main__":
     unittest.main()
