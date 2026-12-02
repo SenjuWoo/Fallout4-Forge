@@ -221,6 +221,37 @@ def cmd_vortex(args):
     return {"mod": mod.name, **vortex.lost_files(game_root, mod)}, 0
 
 
+def cmd_framework(args):
+    from pathlib import Path
+
+    from . import fwbuild
+    from .util import load_json
+    try:
+        plan = load_json(Path(args.plan))
+    except (OSError, ValueError) as e:
+        raise ForgeError(f"cannot read the plan {args.plan}: {e}", "a framework plan is a JSON file")
+    if args.action == "check":
+        errs = fwbuild.validate_plan(plan)
+        return {"plan": args.plan, "ok": not errs, "errors": errs, "schema": fwbuild.SCHEMA}, (0 if not errs else 1)
+    if args.out:
+        out = Path(args.out)
+    else:
+        from .project import find_project
+        out = find_project(args.project) / "data"
+    game_root = _game_or_none(args.game)
+    lo = None
+    if game_root:
+        _guard_patch_target(out / "_", game_root)
+        try:
+            from .loadorder import load_order
+            lo = {o["plugin"].lower() for o in load_order(game_root)["order"]}
+            lo |= {x.lower() for x in (plan.get("mcm") or {}).get("pluginRequirements") or []}
+        except ForgeError:
+            lo = None
+    r = fwbuild.build(plan, out, lo)
+    return r, (0 if r["ok"] else 1)
+
+
 def cmd_xedit(args):
     from pathlib import Path
 
@@ -1038,6 +1069,12 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--master", action="store_true", help="new plugin: set the ESM flag")
     s.add_argument("--script", help="new QUST: attach this Papyrus script (VMAD)")
     s.add_argument("--start-enabled", action="store_true", help="new QUST: Start Game Enabled")
+    s.add_argument("--project", help="project folder (default: current folder or a parent with f4forge.json)")
+    s = add("framework", cmd_framework, "framework configs from one plan: RobCo Patcher INIs, Base Object Swapper "
+            "*_SWAP.ini, MCM menu (config.json, settings.ini, keybinds.json); each file validated after writing")
+    s.add_argument("action", choices=["build", "check"])
+    s.add_argument("plan", help="framework plan JSON (schema f4forge-framework-plan/1)")
+    s.add_argument("--out", help="Data-relative output folder (default: the current project's data/)")
     s.add_argument("--project", help="project folder (default: current folder or a parent with f4forge.json)")
     s = add("xedit", cmd_xedit, "FO4Edit on a sandbox copy: clean <plugin> (quick auto clean: ITM/UDR; the result goes "
             "to the workspace, never back into Data or staging; dry run until --approve), dirty (LOOT's dirty list by CRC)")

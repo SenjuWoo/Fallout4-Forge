@@ -2010,5 +2010,59 @@ class XEditTests(Base):
         self.assertEqual([(x["plugin"], x["itm"], x["udr"]) for x in r["dirty"]], [("MyMod.esp", 3, 1)])
 
 
+class FrameworkBuildTests(Base):
+    """0.2.0 S05: RobCo Patcher, Base Object Swapper and MCM files from one plan, checked by the forge's validators."""
+
+    PLAN = {"schema": "f4forge-framework-plan/1", "mod": "T",
+            "robco": [{"folder": "weapon", "file": "T.ini", "comment": "tune",
+                       "patches": [{"filterByWeapons": ["Fallout4.esm|4822"], "attackDamage": 25,
+                                    "keywordsToAdd": ["Fallout4.esm|3D40B", "Fallout4.esm|3D40C"]}]}],
+            "bos": {"file": "T_SWAP.ini", "forms": [{"orig": "0x4822~Fallout4.esm", "swap": ["0x800~T.esp", "0x801~T.esp"],
+                                                     "transforms": "NONE", "chance": "chanceR(50)"}],
+                    "transforms": [{"orig": "0x1234~Fallout4.esm", "transforms": "scale(1.2)", "chance": "NONE"}],
+                    "filtered": [{"section": "Forms", "filter": ["DiamondCityLocation"],
+                                  "rules": [{"orig": "0x4822~Fallout4.esm", "swap": "0x800~T.esp"}]}]},
+            "mcm": {"modName": "T", "displayName": "T Menu", "pluginRequirements": ["T.esp"], "pages": [
+                {"name": "General", "settings": [
+                    {"type": "switcher", "id": "bEnabled", "section": "Main", "text": "On", "default": True},
+                    {"type": "slider", "id": "fScale", "section": "Main", "text": "Scale", "min": 0, "max": 2,
+                     "step": 0.1, "default": 1},
+                    {"type": "dropdown", "id": "iMode", "section": "Main", "text": "Mode", "options": ["A", "B"]}]},
+                {"name": "Keys", "settings": [{"type": "hotkey", "id": "ToggleKey", "text": "Toggle",
+                                               "action": {"type": "CallFunction", "form": "T.esp|800", "function": "Go"}}]}]}}
+
+    def test_build_and_validate(self):
+        plan = write(self.tmp / "plan.json", json.dumps(self.PLAN))
+        out = self.tmp / "data"
+        code, r = run_cli("framework", "build", str(plan), "--out", str(out))
+        self.assertEqual(code, 0, r)
+        self.assertEqual([x["kind"] for x in r["results"]], ["robco", "bos", "mcm"])
+        self.assertTrue(all(x["ok"] and not x["errors"] for x in r["results"]), r["results"])
+        ini = (out / "F4SE" / "Plugins" / "RobCo_Patcher" / "weapon" / "T.ini").read_text(encoding="utf-8")
+        self.assertIn("filterByWeapons=Fallout4.esm|4822:attackDamage=25:keywordsToAdd=Fallout4.esm|3D40B,Fallout4.esm|3D40C", ini)
+        swap = (out / "T_SWAP.ini").read_text(encoding="utf-8")
+        self.assertIn("0x4822~Fallout4.esm|0x800~T.esp,0x801~T.esp|NONE|chanceR(50)", swap)
+        self.assertIn("[Transforms]\n0x1234~Fallout4.esm|scale(1.2)|NONE", swap)
+        self.assertIn("[Forms|DiamondCityLocation]", swap)
+        cfg = json.loads((out / "MCM" / "Config" / "T" / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual([p["pageDisplayName"] for p in cfg["pages"]], ["General", "Keys"])
+        self.assertEqual(cfg["pages"][0]["content"][1]["valueOptions"],
+                         {"sourceType": "ModSettingFloat", "min": 0, "max": 2, "step": 0.1})
+        self.assertEqual((out / "MCM" / "Config" / "T" / "settings.ini").read_text(encoding="utf-8"),
+                         "[Main]\nbEnabled=1\nfScale=1.000000\niMode=0\n")
+        kb = json.loads((out / "MCM" / "Config" / "T" / "keybinds.json").read_text(encoding="utf-8"))
+        self.assertEqual(kb["keybinds"][0]["id"], "ToggleKey")
+
+    def test_plan_errors_and_data_guard(self):
+        from f4forge import fwbuild
+        bad = {"schema": "f4forge-framework-plan/1", "robco": [{"folder": "nope", "file": "../x.ini", "patches": []}],
+               "bos": {"file": "x.ini", "forms": [{"orig": "a"}]}, "mcm": {"modName": "", "settings": [{"type": "slider"}]}}
+        self.assertGreaterEqual(len(fwbuild.validate_plan(bad)), 6, fwbuild.validate_plan(bad))
+        plan = write(self.tmp / "plan.json", json.dumps(self.PLAN))
+        code, r = run_cli("framework", "build", str(plan), "--out", str(self.game / "Data"))
+        self.assertEqual(code, 2, r)
+        self.assertIn("never writes", r["error"])
+
+
 if __name__ == "__main__":
     unittest.main()
