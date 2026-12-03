@@ -9,7 +9,6 @@ import argparse
 import json
 import sys
 import time
-import traceback
 
 from . import __version__
 from .util import ForgeError, emit
@@ -21,7 +20,19 @@ class ForgeParser(argparse.ArgumentParser):
     """Usage errors become a named failure in JSON instead of argparse's text and exit."""
 
     def error(self, message):
-        raise ForgeError(f"usage: {message}", f"see: {self.prog} --help")
+        # Name what was wrong, suggest the nearest valid word, and show the real usage line of this (sub)command.
+        import difflib
+        import re
+        hint = ""
+        m = re.search(r"invalid choice: '([^']*)' \(choose from (.*)\)", message)
+        if m:
+            near = difflib.get_close_matches(m.group(1), re.findall(r"[\w-]+", m.group(2)), n=1)
+            if near:
+                hint = f"did you mean '{near[0]}'? "
+        usage = " ".join(self.format_usage().split()).removeprefix("usage: ")
+        if " " not in self.prog:  # the root parser's usage line only repeats the command list
+            usage = "f4forge <command> [arguments] [--pretty]"
+        raise ForgeError(f"usage: {message}", f"{hint}usage: {usage} (every command and argument: f4forge capabilities)")
 
 
 # --- commands --------------------------------------------------------------------
@@ -245,7 +256,10 @@ def cmd_framework(args):
         try:
             from .loadorder import load_order
             lo = {o["plugin"].lower() for o in load_order(game_root)["order"]}
-            lo |= {x.lower() for x in (plan.get("mcm") or {}).get("pluginRequirements") or []}
+            # Shape errors are build()'s to report; a plan that is not an object must not crash here.
+            mcm = plan.get("mcm") if isinstance(plan, dict) else None
+            reqs = mcm.get("pluginRequirements") if isinstance(mcm, dict) else None
+            lo |= {x.lower() for x in reqs if isinstance(x, str)} if isinstance(reqs, list) else set()
         except ForgeError:
             lo = None
     r = fwbuild.build(plan, out, lo)
@@ -269,7 +283,7 @@ def cmd_fomod(args):
         return {"plan": args.target, "ok": not errs, "errors": errs, "schema": fomod.PLAN_SCHEMA}, (0 if not errs else 1)
     if not (args.source and args.out):
         raise ForgeError("fomod build needs --source and --out", "f4forge fomod build plan.json --source <folder> --out X.zip")
-    r = fomod.build_package(plan, Path(args.source), Path(args.out))
+    r = fomod.build_package(plan, Path(args.source), Path(args.out), _game_or_none(args.game))
     return r, (0 if r["ok"] else 1)
 
 
@@ -347,18 +361,18 @@ def _records_patch(args, game_root, plugins):
         target, _ = _project_plugin_target(args)
     _guard_patch_target(target, game_root)
     if plugins is None:
-        named = [n for n in patchplan.plugins_named(plan) if n.lower() != target.name.lower()]
-        if named and target.is_file():
-            # An existing target keeps its masters; the worker needs all of them in the load order.
-            from .plugin import read_header
-            named += [m for m in read_header(target)["masters"] if m.lower() not in {x.lower() for x in named}]
-        plugins = named or None
+        plugins = [n for n in patchplan.plugins_named(plan) if n.lower() != target.name.lower()]
+    if plugins and target.is_file():
+        # An existing target keeps its masters; the worker needs all of them in the load order (--plugins too).
+        from .plugin import read_header
+        plugins = plugins + [m for m in read_header(target)["masters"] if m.lower() not in {x.lower() for x in plugins}]
+    plugins = plugins or None
     req = {"verb": "patch", **R.base_request(game_root, plugins), "target": str(target),
            "operations": plan["operations"], "light": bool(plan.get("light") or args.light)}
     r = R.call(req)
     if r.get("ok") and not args.no_validate:
-        v = R.call({"verb": "validate", **R.base_request(game_root, plugins), "target": str(target)})
-        r["validate"] = {k: v.get(k) for k in ("ok", "records", "dangling_links", "errors")}
+        v = R.call(R.validate_request(game_root, target))
+        r["validate"] = {k: v.get(k) for k in ("ok", "records", "dangling_links", "wrong_type_links", "errors")}
         r["ok"] = bool(v.get("ok"))
     return r, (0 if r.get("ok") else 1)
 
@@ -382,10 +396,14 @@ def _records_merge_leveled(args, game_root, plugins):
            "exclude": [x.strip() for x in (args.exclude or []) if x.strip()], "light": args.light}
     r = R.call(req, timeout=7200)
     r["semantics"] = {"mode": args.mode, "relev_plugins": len(relev), "delev_plugins": len(delev),
-                      "tags_from": "plugin headers ({{BASH:...}}) and the LOOT masterlist/userlist"}
+                      "rule": "Wrye Bash's list merger: every plugin adds references not seen yet; Delev plugins remove "
+                              "what their masters list and they do not; Relev plugins re-assert their whole list and "
+                              "header; untagged plugins copy header fields they set and OR the flags",
+                      "tags_from": "plugin headers ({{BASH:...}}), Wrye Bash's taglist and the LOOT masterlist/userlist, "
+                                   "then Data/BashTags/<plugin>.txt (wins); --relev/--delev add more"}
     if r.get("merged") and not args.no_validate:
-        v = R.call({"verb": "validate", **R.base_request(game_root, plugins), "target": str(target)})
-        r["validate"] = {k: v.get(k) for k in ("ok", "records", "dangling_links", "errors")}
+        v = R.call(R.validate_request(game_root, target))
+        r["validate"] = {k: v.get(k) for k in ("ok", "records", "dangling_links", "wrong_type_links", "errors")}
         r["ok"] = bool(v.get("ok"))
     return r, (0 if r.get("ok") else 1)
 
@@ -400,9 +418,14 @@ def cmd_records(args):
     if args.action == "find" and args.index:
         if not args.edid:
             raise ForgeError("records find --index needs --edid", "f4forge records find --index --edid 10mm")
-        from .index import find_records
-        rows = find_records(args.edid, args.limit, args.type)
-        return {"source": "local index (f4forge index)", "count": len(rows), "results": rows}, (0 if rows else 1)
+        from .index import find_records, freshness
+        rows = find_records(args.edid, args.limit, args.type, args.exact, args.plugin)
+        out = {"source": "local index (f4forge index)", "count": len(rows), "results": rows}
+        stale = (freshness(game_root) or {}).get("stale")
+        if stale:
+            out["stale"] = stale
+            out["fix"] = "f4forge index (or search the live load order without --index)"
+        return out, (0 if rows else 1)
     if args.action == "find":
         if not (args.edid or args.name or args.type):
             raise ForgeError("records find needs --edid, --name or --type", "f4forge records find --edid 10mm --type WEAP")
@@ -424,6 +447,13 @@ def cmd_records(args):
         return R.call({"verb": "conflicts", **R.base_request(game_root, plugins, [args.plugin]), "plugin": args.plugin,
                        "limit": args.limit}), 0
     target, project_root = _project_plugin_target(args)
+    if args.action in ("new", "override"):
+        _guard_patch_target(target, game_root)
+    if args.action == "new" and args.edid:
+        from .patchplan import EDID
+        if not EDID.match(args.edid):
+            raise ForgeError(f"EditorID {args.edid!r} has characters a plugin cannot keep (letters, digits and _ only)",
+                             "f4forge records new --type MISC --edid My_Item01")
     from . import plugin as P
     floor = P.light_floor(P.read_header(target)) if target.is_file() else P.rules()["object_id_floor"]["default_floor"]
     if args.action == "validate":
@@ -589,7 +619,13 @@ def cmd_mesh(args):
 def cmd_index(args):
     from .game import find_game
     from .index import build
-    return build(find_game(args.game)[0], records=not args.no_records), 0
+    out = build(find_game(args.game)[0], records=not args.no_records)
+    if (out.get("records") or {}).get("skipped"):
+        # The asset and script steps finished; the EditorID index did not and records.jsonl is the old one.
+        out["ok"] = False
+        out["error"] = "the record index step failed; records.jsonl was not rebuilt: " + out["records"]["skipped"]
+        return out, 1
+    return out, 0
 
 
 def cmd_audio(args):
@@ -607,7 +643,7 @@ def cmd_audio(args):
         out.mkdir(parents=True, exist_ok=True)
         (out / (t.stem + ".lip")).write_bytes(lip)
         (out / (t.stem + ".xwm")).write_bytes(snd)
-        return {"fuz": str(t), "lip_bytes": len(lip), "xwm_bytes": len(snd), "sum_ok": 12 + len(lip) + len(snd) == t.stat().st_size,
+        return {"fuz": str(t), "lip_bytes": len(lip), "xwm_bytes": len(snd),
                 "xwm": A.riff_info(snd) if snd[:4] == b"RIFF" else None, "out": str(out)}, 0
     if args.action == "fuz":
         if not (args.lip and args.out):
@@ -718,7 +754,8 @@ def cmd_ck(args):
         return ck.ckpe_uninstall(root, args.approve), 0
     if not args.plugin:
         raise ForgeError(f"ck {args.action} needs --plugin <file in Data>", "f4forge ck previs --plugin MyMod.esp")
-    return ck.run_job(args.action, root, args.plugin, args.approve, args.mode, args.scope, args.platform), 0
+    r = ck.run_job(args.action, root, args.plugin, args.approve, args.mode, args.scope, args.platform)
+    return r, (0 if r.get("ok", True) else 1)
 
 
 def _project(args):
@@ -739,7 +776,8 @@ def cmd_new(args):
         ws = config_value("workspace_root")
         if ws and Path(ws).is_dir():
             out = Path(ws) / folder
-    return new_project(args.name, kinds, out, args.author or "", args.description or "", not args.full_plugin, args.force), 0
+    return new_project(args.name, kinds, out, args.author or "", args.description or "", not args.full_plugin, args.force,
+                       game_root=_game_or_none(args.game)), 0
 
 
 def cmd_templates(args):
@@ -766,7 +804,7 @@ def cmd_package(args):
 
     from .package import build
     r = build(_project(args), Path(args.out) if args.out else None, True if args.archives else None,
-              args.ba2_version, True if args.fomod else None)
+              args.ba2_version, True if args.fomod else None, game_root=_game_root_or_none(args))
     return r, (0 if r["validation"]["ok"] else 1)
 
 
@@ -804,6 +842,9 @@ def cmd_nexus(args):
     if args.action == "mod":
         if not args.query:
             raise ForgeError("nexus mod needs an ID", "f4forge nexus mod 42147")
+        if not args.query[0].isdigit():
+            raise ForgeError(f"nexus mod needs a numeric mod ID, got {args.query[0]!r}",
+                             "f4forge nexus mod 42147 (the number in the mod page URL), or f4forge nexus find <name>")
         return nexus.mod(int(args.query[0]), args.game_domain, args.description), 0
     if args.action == "find":
         if not args.query:
@@ -842,6 +883,12 @@ def cmd_conflicts(args):
 def cmd_selftest(args):
     from .selftest import run
     r = run()
+    return r, (0 if r["ok"] else 1)
+
+
+def cmd_verify(args):
+    from .verify import run_all
+    r = run_all(args.quick, args.game)
     return r, (0 if r["ok"] else 1)
 
 
@@ -902,6 +949,10 @@ def parser() -> argparse.ArgumentParser:
     add("doctor", cmd_doctor, "health in sections: toolchain, game, payload, tools, worker")
     add("capabilities", cmd_capabilities, "list commands and arguments (generated from the parser)")
     add("selftest", cmd_selftest, "offline self-test in a temp folder: data, topics, routing, BA2, materials, scaffold/check/package")
+    s = add("verify", cmd_verify, "every check in one run, ending with a failures list (check, file, cause): doctor, "
+            "knowledge, version mirrors, tool lock, selftest, then the test suite, worker, compilers, archives, index "
+            "and the source archive; --quick runs the first five in seconds")
+    s.add_argument("--quick", action="store_true", help="the fast checks only (says what it skipped)")
     s = add("plan", cmd_plan, "route a request: routes, commands in order, knowledge, tools and tiers, what to avoid")
     s.add_argument("request", nargs="+", help="what you want to make or fix, in words")
     s = add("knowledge", cmd_knowledge, "list knowledge topics or print one")
@@ -1137,7 +1188,12 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def _log(argv, code, seconds):
+LOG_MAX_BYTES = 1_000_000
+
+
+def _log(argv, code, seconds, error=None):
+    """One JSON line per run. A failure carries its message, so the log explains it without a rerun; the file
+    rolls over to f4forge.log.1 at 1 MB (one previous file kept)."""
     try:
         from . import redirect
         from .home import home_dir
@@ -1145,11 +1201,34 @@ def _log(argv, code, seconds):
             return  # a log line written here would land in a packaged app's LocalCache (redirect.py)
         d = home_dir() / "logs"
         d.mkdir(parents=True, exist_ok=True)
-        with open(d / "f4forge.log", "a", encoding="utf-8") as f:
-            f.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "v": __version__, "argv": argv,
-                                "exit": code, "s": seconds}) + "\n")
+        log = d / "f4forge.log"
+        try:
+            if log.stat().st_size > LOG_MAX_BYTES:
+                import os
+                os.replace(log, d / "f4forge.log.1")
+        except OSError:
+            pass
+        row = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "v": __version__, "argv": argv, "exit": code, "s": seconds}
+        if error:
+            row["error"] = str(error)[:500]
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
     except OSError:
         pass
+
+
+def _bug(e: Exception, pretty: bool) -> tuple[str, int]:
+    """A forge bug: still JSON, with the trace tail for the report."""
+    import traceback
+    error = f"internal error: {type(e).__name__}: {e}"
+    emit({"error": error, "trace": "".join(traceback.format_exception(e)).splitlines()[-6:],
+          "fix": "report this with the command you ran (the invocation log holds the same line)"}, pretty)
+    return error, 3
+
+
+_OS_WHY = {FileNotFoundError: "not found", IsADirectoryError: "is a folder where a file was expected",
+           NotADirectoryError: "is not a folder", FileExistsError: "already exists",
+           PermissionError: "access denied (open in another program, read-only, or a folder where a file was expected)"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1160,19 +1239,32 @@ def main(argv: list[str] | None = None) -> int:
         pass
     t = time.time()
     pretty = "--pretty" in argv
+    error = None
     try:
         args = parser().parse_args(argv)
         pretty = bool(getattr(args, "pretty", False))
         result, code = args.fn(args)
         emit(result, pretty)
     except ForgeError as e:
-        emit({"error": str(e), "fix": e.fix}, pretty)
+        error = str(e)
+        emit({"error": error, "fix": e.fix}, pretty)
         code = e.code
     except KeyboardInterrupt:
+        error = "interrupted"
+        emit({"error": error, "fix": "rerun the command"}, pretty)
         code = 130
-    except Exception as e:  # a forge bug: still JSON, with the trace tail for the report
-        emit({"error": f"internal error: {e}", "trace": traceback.format_exc().splitlines()[-6:],
-              "fix": "report this with the command you ran"}, pretty)
-        code = 3
-    _log(argv, code, round(time.time() - t, 2))
+    except OSError as e:
+        if e.filename is None:
+            error, code = _bug(e, pretty)
+        else:
+            # A path that is missing, a folder, or not readable/writable is the caller's to fix (exit 2), not a
+            # forge bug (exit 3).
+            import os
+            error = f"{e.filename}: {_OS_WHY.get(type(e), e.strerror or 'I/O error')}"
+            emit({"error": error,
+                  "fix": f"check the path; a relative path resolves against the current folder {os.getcwd()}"}, pretty)
+            code = 2
+    except Exception as e:
+        error, code = _bug(e, pretty)
+    _log(argv, code, round(time.time() - t, 2), error)
     return code

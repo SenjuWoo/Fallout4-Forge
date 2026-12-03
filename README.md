@@ -23,7 +23,7 @@ frameworks next to them. Tools come from a pinned, hash-checked tool set.
 - **Papyrus that compiles.** The official compiler when the Creation Kit is installed, Caprica when it is not, behind one diagnostics format; a PEX reader and a decompiler for the rest.
 - **Archives and assets, checked.** BA2 read and write (GNRL and DX10) matching vanilla hashing and chunk layout, texconv presets by texture role, byte-exact BGSM/BGEM, NIF reference checks, Blender import/export through PyNifly, and FUZ/XWM/LIP voice files.
 - **Framework configs validated.** MCM, RobCo Patcher, Base Object Swapper, LooksMenu presets, BodySlide XML and INI files, plus a CommonLibF4 template for native F4SE plugins.
-- **Safe test installs.** The game folder, mod-manager staging, saves and INIs are read-only. Only `deploy` and `ck` write into the game, each a dry run until `--approve`, with a receipt, backups and an undo.
+- **Safe test installs.** The game folder, mod-manager staging, saves and INIs are read-only. Only `deploy` and `ck` write into the game, each a dry run until `--approve`; every other writer refuses a target inside the game or staging. `deploy` and `ck ckpe-install` keep a receipt and backups and have an undo (`undeploy`, `ck ckpe-uninstall`); Creation Kit jobs record what they ran and which files changed.
 - **JSON everywhere.** Every command prints one JSON object with exit codes 0 ok, 1 findings, 2 a named failure with a fix, 3 a forge bug, and `--pretty` indents it.
 
 ![Terminal: f4forge game reads runtime 1.11.240.0 (Anniversary line), F4SE 0.7.9 with a matching runtime DLL, the Address Library bin for this runtime, the record counts of Fallout4.esm and the official DLC masters, and Creation Kit 1.11.246.0; f4forge doctor reports toolchain, game, payload, tools and worker ok](docs/presentation/screenshot-game.png)
@@ -31,7 +31,7 @@ frameworks next to them. Tools come from a pinned, hash-checked tool set.
 ## Install
 
 Requirements: Windows, Python 3.10+, Fallout 4. Optional: the Fallout 4 Creation Kit (official compiler,
-Archive2, voice tools), the .NET 9+ SDK (records worker), Blender (meshes), xmake and MSVC (native plugins).
+Archive2, voice tools), the .NET 10 SDK (records worker), Blender (meshes), xmake and MSVC (native plugins).
 `f4forge doctor` tells you which of them it found.
 
 1. Download the source zip from the [latest release](https://github.com/SenjuWoo/Fallout4-Forge/releases/latest) and extract it next to your other modding tools.
@@ -42,7 +42,7 @@ Archive2, voice tools), the .NET 9+ SDK (records worker), Blender (meshes), xmak
 
 Installer switches: `-SkipTools`, `-SkipTests`, `-NoAgentIntegration`, `-NoPath`, `-DryRun`, `-AllowRedirected`. Running it again
 converges and acts as the updater. `Uninstall.ps1` removes the launcher, the PATH entry and the skill copies
-(`-KeepSkill` keeps them, `-RemoveHome` also removes the forge home); the checkout, its `.venv` and the tools folder
+(`-KeepSkill` keeps them, `-RemoveHome` also removes the forge home and stops when it still holds deploy or CKPE receipts unless `-Force` is given); the checkout, its `.venv` and the tools folder
 stay. Without installing, `f4forge.cmd` runs the forge from the checkout.
 
 Run the installer from an ordinary terminal (Start menu, Windows Terminal, or the Claude desktop app's
@@ -74,7 +74,7 @@ f4forge deploy            # dry run; add --approve to copy into the game
 
 | Area | Commands |
 |---|---|
-| Health and routing | `doctor`, `game`, `plan "<request>"`, `knowledge <topic>`, `facts`, `capabilities`, `selftest` |
+| Health and routing | `doctor`, `game`, `plan "<request>"`, `knowledge <topic>`, `facts`, `capabilities`, `selftest`, `verify [--quick]` |
 | Projects | `new <Name> --kind ...`, `templates`, `build`, `check [--compile]`, `package`, `validate`, `deploy`, `undeploy`, `bump` |
 | Plugins and records | `plugin inspect\|esl-check\|export\|build`, `records find\|show\|override\|new\|conflicts\|validate`, `records patch <plan>` (set fields, add/remove keywords or leveled entries, new records), `records merge-leveled` (Wrye Bash-style leveled-list merge), `loadorder`, `index`, `conflicts` |
 | Existing mods | `mod inspect <folder\|zip\|7z\|rar\|staged mod>` (plugins, BA2, assets, scripts, configs validated, FOMOD, files lost to other mods), `vortex status\|mods\|owner\|lost` |
@@ -117,9 +117,9 @@ gameplay are never claimed by the forge; they stay `NOT RUN` until you test them
 ## Tested
 
 `python tests/run_tests.py` runs the offline suite on synthetic fixtures (never a game file). CI runs it on
-Windows and Linux for Python 3.10, 3.13 and 3.14, scaffolds every project kind and packages it, builds the records
+Windows and Linux for Python 3.10, 3.13, 3.14 and 3.15, scaffolds every project kind and packages it, builds the records
 worker, compiles Papyrus with Caprica against stubs, builds the CommonLibF4 template, and installs twice (the second run must converge)
-and uninstalls. Releases are `git archive` of a commit whose CI is green, built twice to prove identical bytes.
+and uninstalls. Releases are `git archive` of a commit whose CI is green, built twice to prove identical bytes, with a SHA-256 file, a manifest of every file, a build receipt and a signed build provenance attestation (`gh attestation verify <zip> --repo SenjuWoo/Fallout4-Forge`). `f4forge verify` is the one gate: every check, ending in a `failures` list.
 
 ## Known gaps
 

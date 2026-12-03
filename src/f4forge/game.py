@@ -162,17 +162,11 @@ def find_game(explicit: str | None = None) -> tuple[Path, str]:
                 return p, source
             raise ForgeError(f"{source} points to a folder without Fallout4.exe and Data: {p}",
                              f"set {source} to the Fallout 4 folder, or clear it to auto-detect")
-    tried = []
     for p, source in steam_candidates() + registry_candidates():
-        tried.append(str(p))
         if is_game(p):
             return p, source
     raise ForgeError("Fallout 4 not found (Steam libraries, Bethesda and GOG registry keys)",
                      "pass --game <folder>, set FALLOUT4_ROOT, or run: f4forge config --set game_root=<folder>")
-
-
-def require_game(explicit: str | None = None) -> Path:
-    return find_game(explicit)[0]
 
 
 # --- runtime ---------------------------------------------------------------------

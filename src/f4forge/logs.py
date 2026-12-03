@@ -4,6 +4,7 @@ Read-only: logs are never deleted or rewritten.
 """
 from __future__ import annotations
 
+import os
 import re
 import time
 from pathlib import Path
@@ -56,7 +57,14 @@ def crash_dirs(my_games: Path, game_root: Path | None) -> list[Path]:
             m = re.search(r'^\s*sCrashLogDirectory\s*=\s*"([^"]*)"', read_text(toml), re.M)
             if m and m.group(1):
                 dirs.append(Path(m.group(1).replace("\\\\", "\\")))
-    return [d for d in dirs if d.is_dir()]
+    # The crash logger may point at the F4SE folder itself; each folder is searched once.
+    out, seen = [], set()
+    for d in dirs:
+        key = os.path.normcase(os.path.abspath(d))
+        if d.is_dir() and key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
 
 
 def crash_summary(path: Path, lines: int = 40) -> dict:
@@ -109,9 +117,10 @@ def collect(game_root: Path | None, lines: int = 25, mod: str | None = None) -> 
     else:
         out["papyrus"] = {"file": None, "note": "Papyrus logging is off (Fallout4Custom.ini [Papyrus] bEnableLogging=1 turns it on)"}
     crashes = []
-    for d in crash_dirs(folder, game_root):
+    searched = crash_dirs(folder, game_root)
+    for d in searched:
         crashes += [p for p in d.glob("crash-*.log")]
     crashes.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     out["crash_logs"] = {"found": len(crashes), "latest": [crash_summary(p) for p in crashes[:3]],
-                         "searched": [str(d) for d in crash_dirs(folder, game_root)]}
+                         "searched": [str(d) for d in searched]}
     return out

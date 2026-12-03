@@ -11,6 +11,7 @@ project sources, F4SE's modified scripts, the game's Data/Scripts/Source (read-o
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import struct
@@ -71,12 +72,12 @@ def parse_pex(data: bytes) -> dict:
         raise ForgeError("not a PEX file (bad magic)", "pass a compiled .pex")
     r.u32()
     major, minor, game = r.u8(), r.u8(), r.u16()
-    out = {"endian": "little" if r.e == "<" else "big", "version": f"{major}.{minor}", "game_id": game,
-           "game": {1: "Skyrim", 2: "Fallout 4", 3: "Fallout 76", 4: "Starfield"}.get(game, str(game)),
-           "compile_time": r.u64(), "source": r.wstr(), "user": r.wstr(), "machine": r.wstr()}
-    strings = [r.wstr() for _ in range(r.u16())]
-    out["strings"] = len(strings)
     try:
+        out = {"endian": "little" if r.e == "<" else "big", "version": f"{major}.{minor}", "game_id": game,
+               "game": {1: "Skyrim", 2: "Fallout 4", 3: "Fallout 76", 4: "Starfield"}.get(game, str(game)),
+               "compile_time": r.u64(), "source": r.wstr(), "user": r.wstr(), "machine": r.wstr()}
+        strings = [r.wstr() for _ in range(r.u16())]
+        out["strings"] = len(strings)
         if r.u8():
             r.u64()
             for _ in range(r.u16()):
@@ -104,7 +105,7 @@ def parse_pex(data: bytes) -> dict:
             r.i = start + size - 4
         out["objects"] = objects
     except (IndexError, struct.error) as e:
-        raise ForgeError(f"PEX tables unreadable: {e}", "the file is truncated or not a Fallout 4 PEX")
+        raise ForgeError(f"PEX header or tables unreadable at byte {r.i}: {e}", "the file is truncated or not a Fallout 4 PEX")
     return out
 
 
@@ -265,6 +266,12 @@ def patch_cache(base: Path) -> list[str]:
 
 
 PARENT_MEMBER = re.compile(r"^(\s*[\w:\[\]]+\s+)(parent)(\s*(?:=.*)?)$", re.I | re.M)
+STRUCT_BLOCK = re.compile(r"^\s*struct\b.*?^\s*endstruct\b", re.I | re.M | re.S)
+
+
+def _rename_parent_members(text: str) -> str:
+    """parent -> parent_ inside Struct ... EndStruct blocks only; a script-level 'X parent' is left alone."""
+    return STRUCT_BLOCK.sub(lambda m: PARENT_MEMBER.sub(r"\1parent_\3", m.group(0)), text)
 
 
 # Caprica 0.3.0 rejects a None default on a Var parameter ("Cannot initialize a 'var' value with a 'None'!");
@@ -289,7 +296,7 @@ def caprica_overlay(dirs: list[Path]) -> dict:
                 continue  # an earlier import already provides this script
             seen.add(rel)
             text = p.read_text(encoding="utf-8", errors="replace")
-            new = PARENT_MEMBER.sub(r"\1parent_\3", text) if "struct" in text.lower() else text
+            new = _rename_parent_members(text) if "struct" in text.lower() else text
             new = VAR_NONE_DEFAULT.sub(r"\1", new)
             if new != text:
                 target = overlay / p.relative_to(d)
@@ -329,8 +336,7 @@ def _decompile_game(game_root: Path, dest: Path, sample: int | None) -> dict:
                     continue
                 if sample and n >= sample:
                     break
-                rel = e["name"].replace("\\", "/")
-                target = pexdir / rel
+                target = ba2._safe_target(pexdir, e["name"])
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(arc.read(e, f))
                 n += 1
@@ -383,6 +389,18 @@ def official_compiler(game_root: Path | None) -> Path | None:
     return ci_path(game_root, "Papyrus Compiler/PapyrusCompiler.exe")
 
 
+def available_compilers(game_root: Path | None) -> list[str]:
+    """The drivers that can run here: the Creation Kit's compiler and/or the pinned Caprica."""
+    from .tools import find_exe
+    out = ["official"] if official_compiler(game_root) else []
+    try:
+        if find_exe("caprica"):
+            out.append("caprica")
+    except ForgeError:
+        pass
+    return out
+
+
 def choose_compiler(requested: str, game_root: Path | None) -> str:
     if requested in ("official", "caprica"):
         return requested
@@ -393,9 +411,14 @@ def compile_scripts(targets: list[Path], out: Path, compiler: str = "auto", impo
                     game_root: Path | None = None, release: bool = False, final: bool = False,
                     optimize: bool = False, flags: Path | None = None, timeout: int = 900) -> dict:
     compiler = choose_compiler(compiler, game_root)
+    # Both compilers run with the output folder as their working folder, so every path they get is made absolute
+    # first (abspath, not resolve: resolve can turn a mapped drive into a UNC path).
+    out = Path(os.path.abspath(out))
     out.mkdir(parents=True, exist_ok=True)
     if imports is None:
         imports = import_dirs(None)
+    imports = [os.path.abspath(i) for i in imports]
+    flags = Path(os.path.abspath(flags)) if flags else None
     flag_file = flags or (cache_dir() / FLAGS_NAME)
     if not flag_file.is_file():
         flag_file = KNOWLEDGE_DIR / FLAGS_NAME
@@ -407,7 +430,7 @@ def compile_scripts(targets: list[Path], out: Path, compiler: str = "auto", impo
             imports = [ov] + list(imports)
     results, diags, argvs = [], [], []
     for target in targets:
-        target = Path(target)
+        target = Path(os.path.abspath(target))
         is_dir = target.is_dir()
         src_dirs = [str(target if is_dir else target.parent)]
         # The official compiler finds the flags file by name in its imports, so it needs the flags folder there.
@@ -431,6 +454,8 @@ def compile_scripts(targets: list[Path], out: Path, compiler: str = "auto", impo
             argv += (["-R"] if is_dir else []) + (["-r"] if release else []) + (["--final"] if final else [])
             argv += (["-O"] if optimize else []) + [str(target)]
         argvs.append(argv)
+        # A .pex already in the output folder counts only if this run wrote it (new, or its mtime changed).
+        before = {p: p.stat().st_mtime_ns for p in out.rglob("*.pex")}
         r = run(argv, timeout=timeout, cwd=out)
         text = (r.get("stdout") or "") + "\n" + (r.get("stderr") or "")
         # Caprica 0.3.0 fails on some source folder paths with "ios_base::failbit set" every time for that
@@ -454,11 +479,12 @@ def compile_scripts(targets: list[Path], out: Path, compiler: str = "auto", impo
         diags += d
         names = [p.stem for p in (iter_files(target, (".psc",)) if is_dir else [target])]
         for n in names:
-            pex = next(iter(out.rglob(n + ".pex")), None)
+            pex = next((p for p in out.rglob(n + ".pex") if before.get(p) != p.stat().st_mtime_ns), None)
             results.append({"script": n, "pex": str(pex) if pex else None})
-        if not d and not r["ok"]:
+        if not r["ok"] and not any(x["severity"] == "error" for x in d):
             diags.append({"file": str(target), "line": 0, "column": 0, "severity": "error", "compiler": compiler,
-                          "message": (r.get("error") or text.strip().splitlines()[-1:] or ["compile failed"])[0][:300]})
+                          "message": f"{compiler} compiler failed (exit {r.get('exit')}): "
+                                     + (r.get("error") or (text.strip().splitlines() or ["no output"])[-1])[:300]})
     errors = [x for x in diags if x["severity"] == "error"]
     ok = not errors and all(x["pex"] for x in results)
     for x in results:
@@ -484,13 +510,3 @@ def decompile(paths: list[Path], out: Path) -> dict:
         r = run([str(champ), "-p", str(out)] + (["-r", "-s"] if Path(p).is_dir() else []) + [str(p)], timeout=1800)
         res.append({"input": str(p), "exit": r.get("exit"), "output": ((r.get("stdout") or "")[-400:]).strip()})
     return {"out": str(out), "psc": len(list(out.rglob("*.psc"))), "runs": res}
-
-
-def script_header(psc: Path) -> tuple[str, str] | None:
-    """(ScriptName, extends) from a .psc, lower-cased, or None."""
-    try:
-        text = psc.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    m = re.search(r"^\s*ScriptName\s+([\w:]+)(?:\s+extends\s+([\w:]+))?", text, re.I | re.M)
-    return (m.group(1).lower(), (m.group(2) or "").lower()) if m else None

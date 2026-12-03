@@ -15,8 +15,16 @@ from .util import ForgeError, ci_child, read_text
 
 
 def read_plugins_txt(path: Path) -> list[dict]:
+    raw = Path(path).read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")  # a BOM must not become part of the first plugin name
+    except UnicodeDecodeError:
+        try:
+            text = raw.decode("cp1252")  # older tools wrote the ANSI code page
+        except UnicodeDecodeError:
+            raise ForgeError(f"{path} is neither UTF-8 nor cp1252 text", "re-save plugins.txt as UTF-8 (your mod manager does this on its next deploy)")
     rows = []
-    for ln in read_text(path).splitlines():
+    for ln in text.splitlines():
         s = ln.strip()
         if not s or s.startswith("#"):
             continue

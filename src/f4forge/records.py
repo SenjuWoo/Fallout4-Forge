@@ -57,7 +57,7 @@ def status() -> dict:
 def build() -> dict:
     require_writable("worker build")
     if not shutil.which("dotnet"):
-        raise ForgeError("the .NET SDK is not on PATH", "install the .NET 9 SDK or newer, then: f4forge worker build")
+        raise ForgeError("the .NET SDK is not on PATH", "install the .NET 10 SDK or newer, then: f4forge worker build")
     src = source_dir()
     if not (src / f"{WORKER}.csproj").is_file():
         raise ForgeError(f"worker source missing: {src}", "update the forge checkout")
@@ -73,11 +73,20 @@ def build() -> dict:
 
 
 def call(req: dict, timeout: int = 3600) -> dict:
+    import os
     exe = worker_exe()
     if not exe.is_file():
         raise ForgeError("records worker not built (degraded)", "f4forge worker build")
+    # A worker built from older source would answer with old behaviour; F4FORGE_WORKER_EXE is an explicit override.
+    if not os.environ.get("F4FORGE_WORKER_EXE") and status()["stale"]:
+        raise ForgeError("the records worker is stale: its source changed since it was built", "f4forge worker build")
     r = run([str(exe), "-"], timeout=timeout, input_text=json.dumps(req))
     text = (r.get("stdout") or "").strip()
+    if not text and r.get("exit") is None and "timed out" in (r.get("error") or ""):
+        n = len(req.get("load_order") or [])
+        raise ForgeError(f"records worker '{req.get('verb')}' {r['error']} over {n} plugins",
+                         "narrow the load order with --plugins A.esp,B.esp (their masters are added); the limit is "
+                         f"{timeout}s for this step and is set in the forge, not by a flag")
     if not text:
         raise ForgeError(f"records worker gave no output: {(r.get('stderr') or r.get('error') or '')[-400:]}",
                          "rebuild it: f4forge worker build")
@@ -127,6 +136,19 @@ def base_request(game_root: Path, plugins: list[str] | None, extra: list[str] | 
     from .util import ci_child
     lo = load_order_names(game_root, plugins)
     for e in extra or []:
-        if e not in lo:
+        if e.lower() not in {n.lower() for n in lo}:  # plugin names are case-insensitive
             lo.append(e)
     return {"data_folder": str(ci_child(game_root, "Data")), "load_order": lo}
+
+
+def validate_request(game_root: Path, target: Path) -> dict:
+    """A validate request for a plugin the forge just wrote: its own masters as the load order (not the whole game)
+    and the light-plugin floor its header allows."""
+    from . import plugin as P
+    from .util import ci_child
+    h = P.read_header(target)
+    active = {n.lower() for n in load_order_names(game_root)}
+    ms = [m for m in h["masters"] if m.lower() in active]  # an absent master is the worker's MISSING-MASTER error
+    lo = load_order_names(game_root, ms) if ms else []
+    return {"verb": "validate", "data_folder": str(ci_child(game_root, "Data")), "load_order": lo, "target": str(target),
+            "floor": P.light_floor(h)}

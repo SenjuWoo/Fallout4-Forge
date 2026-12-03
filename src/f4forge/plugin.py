@@ -38,11 +38,16 @@ def read_header(path: Path, max_bytes: int = 1 << 16) -> dict:
             raise ForgeError(f"{path.name}: not a plugin (no TES4 record)", "check the file is a Fallout 4 plugin")
         _, size, flags, _, _, form_version, _ = REC.unpack(head)
         data = f.read(min(size, max_bytes))
+    partial = size > max_bytes
     out = {"flags": flags, "esm": bool(flags & FLAG_ESM), "esl": bool(flags & FLAG_ESL),
            "localized": bool(flags & FLAG_LOCALIZED), "form_version": form_version, "header_size": 24 + size,
            "hedr_version": None, "records": None, "next_object_id": None, "masters": [], "author": None,
            "description": None}
-    for sig, body in subrecords(data):
+    try:
+        subs = list(subrecords(data, partial))
+    except ForgeError as e:
+        raise ForgeError(f"{path.name}: TES4 header: {e}", e.fix)
+    for sig, body in subs:
         if sig == b"HEDR" and len(body) >= 12:
             v, recs, nxt = struct.unpack_from("<fiI", body)
             out.update(hedr_version=round(v, 2), records=recs, next_object_id=nxt)
@@ -59,7 +64,8 @@ def zstring(b: bytes) -> str:
     return b.split(b"\0", 1)[0].decode("cp1252", "replace")
 
 
-def subrecords(data: bytes):
+def subrecords(data: bytes, partial: bool = False):
+    """Yield (type, data). partial: data is a prefix of the record, so a cut at its end is not damage."""
     i, big = 0, None
     n = len(data)
     while i + 6 <= n:
@@ -68,6 +74,11 @@ def subrecords(data: bytes):
         if big is not None:
             size, big = big, None
         if sig == b"XXXX" and size == 4:
+            if i + 4 > n:
+                if partial:
+                    return
+                raise ForgeError(f"XXXX subrecord at byte {i - 6} is cut off by the end of the record",
+                                 "the plugin is damaged; restore it from the mod archive")
             big = struct.unpack_from("<I", data, i)[0]
             i += 4
             continue
@@ -84,10 +95,10 @@ class Walker:
 
     def __init__(self, path: Path):
         self.path = Path(path)
+        self.header = read_header(self.path)  # a damaged header fails here, before the file is held open
         self.f = open(self.path, "rb")
         self.size = self.path.stat().st_size
         self.m = mmap.mmap(self.f.fileno(), 0, access=mmap.ACCESS_READ) if self.size else b""
-        self.header = read_header(self.path)
 
     def close(self):
         if self.size:
@@ -104,30 +115,52 @@ class Walker:
         """Yield (type, formid, flags, offset, data_size, data-or-None). Groups are entered, not yielded."""
         m, end = self.m, self.size
         pos = self.header["header_size"]
+        if pos > end:
+            raise ForgeError(f"{self.path.name}: TES4 header claims {pos - 24} bytes, past the end of the file ({end} bytes)",
+                             "the plugin is truncated; restore it from the mod archive")
         while pos + 24 <= end:
             sig = m[pos:pos + 4]
             if sig == b"GRUP":
+                self._check_group(pos, end)
                 pos += 24  # enter the group: its contents follow its header
                 continue
             _, size, flags, fid, _, _, _ = REC.unpack_from(m, pos)
+            if pos + 24 + size > end:
+                raise ForgeError(f"{self.path.name}: {sig.decode('ascii', 'replace')} record {fid:08X} at byte {pos} claims "
+                                 f"{size} bytes, past the end of the file ({end} bytes)",
+                                 "the plugin is truncated or damaged; restore it from the mod archive")
             data = None
             if want_data:
                 raw = m[pos + 24:pos + 24 + size]
                 if flags & FLAG_COMPRESSED:
+                    declared = struct.unpack_from("<I", raw)[0] if size >= 4 else -1
                     try:
-                        data = zlib.decompress(raw[4:])
+                        # Bounded inflate: at most one byte past the declared size, so a zlib bomb costs nothing.
+                        data = zlib.decompressobj().decompress(raw[4:], max(declared, 0) + 1)
                     except zlib.error as e:
-                        raise ForgeError(f"{self.path.name}: record {fid:08X} does not inflate: {e}", "the plugin is damaged")
+                        raise ForgeError(f"{self.path.name}: record {fid:08X} at byte {pos} does not inflate: {e}",
+                                         "the plugin is damaged")
+                    if len(data) != declared:
+                        raise ForgeError(f"{self.path.name}: record {fid:08X} at byte {pos} declares {declared} bytes "
+                                         f"uncompressed but inflates to {'more' if len(data) > declared else len(data)}",
+                                         "the plugin is damaged")
                 else:
                     data = raw
             yield sig.decode("ascii", "replace"), fid, flags, pos, size, data
             pos += 24 + size
+
+    def _check_group(self, pos: int, end: int) -> None:
+        gsize = struct.unpack_from("<I", self.m, pos + 4)[0]
+        if gsize < 24 or pos + gsize > end:
+            raise ForgeError(f"{self.path.name}: GRUP at byte {pos} claims {gsize} bytes (header included); the file "
+                             f"ends at {end}", "the plugin is truncated or damaged; restore it from the mod archive")
 
     def groups(self) -> int:
         m, end, n = self.m, self.size, 0
         pos = self.header["header_size"]
         while pos + 24 <= end:
             if m[pos:pos + 4] == b"GRUP":
+                self._check_group(pos, end)
                 n += 1
                 pos += 24
             else:

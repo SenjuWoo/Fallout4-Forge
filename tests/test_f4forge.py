@@ -106,7 +106,10 @@ def run_cli(*argv) -> tuple[int, dict]:
 
 
 class Base(unittest.TestCase):
-    ENV = ("F4FORGE_HOME", "FALLOUT4_ROOT", "FALLOUT4_MYGAMES", "FALLOUT4_APPDATA")
+    # Every variable a test may set is restored in tearDown. The two real-path variables (REAL_PATHS) used to leak
+    # out of PapyrusTests/AssetTests into every later test, which then scaffolded from the real tools folder.
+    ENV = ("F4FORGE_HOME", "FALLOUT4_ROOT", "FALLOUT4_MYGAMES", "FALLOUT4_APPDATA", "F4FORGE_TOOLS_ROOT",
+           "F4FORGE_WORKER_EXE")
 
     def setUp(self):
         self._env = {k: os.environ.get(k) for k in self.ENV}
@@ -173,21 +176,8 @@ def line_ending_problems(files: list[Path]) -> list[str]:
 
 
 def version_problems(root: Path) -> list[str]:
-    def text(rel):
-        return (root / rel).read_text(encoding="utf-8")
-
-    v = re.search(r'__version__\s*=\s*"([^"]+)"', text("src/f4forge/__init__.py")).group(1)
-    found = {
-        "CHANGELOG.md": (re.search(r"^## (\S+)", text("CHANGELOG.md"), re.M) or [None, None])[1],
-        "STATE.md": (re.search(r"^- Version:\s*(\d+\.\d+\.\d+)", text("STATE.md"), re.M) or [None, None])[1],
-        "skills/fallout4-forge/SKILL.md": (re.search(r"^Version:\s*(\S+)", text("skills/fallout4-forge/SKILL.md"), re.M)
-                                           or [None, None])[1],
-        "uabs-companion.json": json.loads(text("uabs-companion.json")).get("version"),
-    }
-    problems = [f"{name}: {got!r} != {v}" for name, got in found.items() if got != v]
-    if "f4forge.__version__" not in text("pyproject.toml"):
-        problems.append("pyproject.toml: version not read from f4forge.__version__")
-    return problems
+    from f4forge import verify
+    return [f"{p['file']}: {p['cause']}" for p in verify.version_mirror_problems(root)]
 
 
 MIRROR_FILES = ("src/f4forge/__init__.py", "CHANGELOG.md", "STATE.md", "skills/fallout4-forge/SKILL.md",
@@ -232,6 +222,47 @@ class CliContractTests(Base):
             knowledge.facts = orig
         self.assertEqual(code, 3)
         self.assertIn("internal error", out["error"])
+
+    def test_missing_user_file_is_a_named_failure(self):
+        for argv in (("papyrus", "pex", "nope.pex"), ("material", "show", "nope.bgsm"), ("nif", "info", "nope.nif")):
+            code, out = run_cli(*argv)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("not found", out["error"])
+            self.assertIn("current folder", out["fix"])
+
+    def test_usage_error_suggests_and_shows_usage(self):
+        code, out = run_cli("recrods", "find")
+        self.assertEqual(code, 2)
+        self.assertIn("did you mean 'records'", out["fix"])
+        code, out = run_cli("ba2", "lst", "x")
+        self.assertIn("did you mean 'list'", out["fix"])
+        self.assertIn("f4forge ba2", out["fix"])
+
+    def test_failure_is_logged_with_its_message_and_log_rolls_over(self):
+        run_cli("facts", "no-such-fact-anywhere")
+        log = Path(os.environ["F4FORGE_HOME"]) / "logs" / "f4forge.log"
+        line = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(line["exit"], 2)
+        self.assertIn("no fact matching", line["error"])
+        log.write_bytes(b"x" * (cli.LOG_MAX_BYTES + 1))
+        run_cli("facts")
+        self.assertTrue((log.parent / "f4forge.log.1").is_file())
+        self.assertEqual(len(log.read_text(encoding="utf-8").splitlines()), 1)
+
+    def test_verify_quick_ends_with_a_failures_list(self):
+        code, out = run_cli("verify", "--quick")
+        self.assertEqual(code, 0, out["failures"])
+        self.assertEqual(out["failures"], [])
+        self.assertIn("test suite", [x["check"] for x in out["skipped"]])
+        from f4forge import knowledge as K
+        orig = K.topic_problems
+        K.topic_problems = lambda: [{"file": "src/f4forge/knowledge/x.md", "cause": "planted"}]
+        try:
+            code, out = run_cli("verify", "--quick")
+        finally:
+            K.topic_problems = orig
+        self.assertEqual(code, 1)
+        self.assertEqual(out["failures"], [{"check": "knowledge: topic rules", "file": "src/f4forge/knowledge/x.md", "cause": "planted"}])
 
     def test_invocation_log_and_home(self):
         run_cli("facts")
@@ -451,6 +482,18 @@ class DoctorTests(Base):
         home.set_config({"workspace_root": str(ws)})
         code, r = run_cli("doctor")
         self.assertEqual(r["home"]["workspace_root"], {"path": str(ws), "exists": True, "workspace_md": True})
+
+    def test_worker_older_than_its_source_is_degraded(self):
+        from f4forge import doctor, records
+        exe = records.worker_exe()
+        write(exe, "stub")
+        write(exe.parent / "worker.receipt.json", json.dumps({"source_sha256": "built-from-older-source"}))
+        w = doctor.worker()
+        self.assertEqual(w["status"], "degraded")
+        self.assertIn("older than its source", w["problems"][0]["problem"])
+        self.assertEqual(w["problems"][0]["fix"][:20], "f4forge worker build"[:20] if w["dotnet"] else "install the .NET SDK")
+        write(exe.parent / "worker.receipt.json", json.dumps({"source_sha256": records.source_hash()}))
+        self.assertEqual(doctor.worker()["status"], "ok")
 
 
 # --- T06: knowledge -------------------------------------------------------------------------------
@@ -698,21 +741,12 @@ class ToolsTests(Base):
         self.assertEqual({r["id"]: r["status"] for r in st["tools"]}["maybe"], "ok")
 
     def test_real_lock_is_well_formed(self):
-        lock = self.T.load_lock()
-        ids = [t["id"] for t in lock["tools"]]
-        self.assertEqual(len(ids), len(set(ids)))
-        folders = [t["folder"].lower() for t in lock["tools"] if t.get("folder")]
-        self.assertEqual(len(folders), len(set(folders)))
-        for t in lock["tools"]:
-            self.assertIn(t["kind"], self.T.KINDS, t["id"])
-            if t["kind"] == "github_release":
-                for a in self.T.assets_of(t):
-                    self.assertRegex(a["sha256"], r"^[0-9a-f]{64}$", f"{t['id']} {a['name']} pinned")
-                if t.get("exe"):
-                    self.assertRegex(t["exe_sha256"], r"^[0-9a-f]{64}$", t["id"])
-                self.assertTrue(t.get("license"), t["id"])
-            if t["kind"] == "git_clone":
-                self.assertRegex(t["commit"], r"^[0-9a-f]{40}$", t["id"])
+        self.assertEqual(self.T.lock_problems(), [])
+        bad = {"tools": [{"id": "a", "kind": "github_release", "folder": "X", "assets": [{"name": "a.zip", "sha256": "no"}]},
+                         {"id": "a", "kind": "git_clone", "folder": "x", "commit": "abc"}, {"id": "b", "kind": "ftp"}]}
+        got = " | ".join(self.T.lock_problems(bad))
+        for want in ("duplicate id a", "duplicate folder x", "a.zip has no SHA-256", "no licence", "not a full SHA", "unknown kind"):
+            self.assertIn(want, got)
 
 
 # --- M3: archives, plugins, load order, worker, Spriggit -------------------------------------------
@@ -1414,24 +1448,25 @@ class ProjectTests(Base):
 
 class TopicTests(unittest.TestCase):
     def test_topics_exist_cite_verified_facts_and_stay_small(self):
-        from f4forge.util import KNOWLEDGE_DIR
-        facts = knowledge.fact_index()
-        routes = knowledge.load("routes.json")
-        names = set(routes["topics"]) | {t for r in routes["routes"] for t in r["knowledge"]}
-        self.assertEqual(len(routes["topics"]), 28)
-        for name in sorted(names):
-            p = KNOWLEDGE_DIR / f"{name}.md"
-            self.assertTrue(p.is_file(), name)
-            self.assertLessEqual(p.stat().st_size, 3072, name)
-            text = p.read_text(encoding="utf-8")
-            cited = re.findall(r"\[fact:([a-z0-9_.\-]+)\]", text)
-            self.assertTrue(cited, f"{name} cites no fact")
-            for c in cited:
-                self.assertIn(c, facts, f"{name}: unknown fact {c}")
-                self.assertNotEqual(facts[c]["tier"], "unverified", f"{name}: cites unverified {c}")
-            for ln in text.splitlines():
-                if ln.startswith("- "):
-                    self.assertRegex(ln, r"\[fact:[a-z0-9_.\-]+\]\s*$", f"{name}: rule without a fact tag: {ln[:60]}")
+        self.assertEqual(len(knowledge.load("routes.json")["topics"]), 28)
+        self.assertEqual(knowledge.topic_problems(), [])
+
+    def test_topic_rules_catch_planted_defects(self):
+        from f4forge import util
+        with tempfile.TemporaryDirectory() as t:
+            shutil.copytree(util.KNOWLEDGE_DIR, Path(t) / "k")
+            k, NL = Path(t) / "k", chr(10)
+            (k / "archives.md").write_text("# Archives" + NL * 2 + "- a rule with no tag" + NL + "- another [fact:no.such.fact]" + NL,
+                                           encoding="utf-8")
+            (k / "papyrus.md").unlink()
+            orig, knowledge.KNOWLEDGE_DIR = knowledge.KNOWLEDGE_DIR, k
+            try:
+                causes = " | ".join(f"{x['file']}: {x['cause']}" for x in knowledge.topic_problems())
+            finally:
+                knowledge.KNOWLEDGE_DIR = orig
+        self.assertIn("rule without a fact tag", causes)
+        self.assertIn("unknown fact no.such.fact", causes)
+        self.assertIn("papyrus.md: topic named in routes.json is not written", causes)
 
     def test_knowledge_command_prints_a_topic(self):
         code, out = run_cli("knowledge", "archives")
@@ -1827,13 +1862,16 @@ class PatchPlanTests(Base):
                      "  - name: 'Other2\\.esp'\n    tag: [ Delev ]\n")
         write(d / "Other.esp", hdr)
         tags = bashtags.tags_for(self.game, ["Tagged.esp", "Other.esp", "MyMod.esp"], loot_files=[loot])
-        self.assertEqual(tags.get("tagged.esp"), {"Delev"})  # BashTags file adds Relev+Delev, the LOOT -Relev removes one
+        self.assertEqual(tags.get("tagged.esp"), {"Relev", "Delev"})  # Wrye Bash applies the BashTags file after LOOT, so it wins
         self.assertEqual(tags.get("other.esp"), {"Delev"})
         self.assertNotIn("mymod.esp", tags)
 
 
 class PatchWorkerTests(WorkerTests):
     """records patch and merge-leveled through the real worker, on plugins the worker itself writes."""
+    # WorkerTests supplies the setup; its own tests already ran there.
+    test_worker_new_agrees_with_python_reader = None
+    test_spriggit_roundtrip_of_worker_plugin = None
 
     def _patch(self, target, ops, lo):
         from f4forge import records
@@ -1889,6 +1927,15 @@ class PatchWorkerTests(WorkerTests):
 class VerifierFixTests(RedirectStateTests):
     """Regressions from the S01-S03 review: doctor and tools pin use the per-home check, bad plan files and
     archives are named failures, \\\\?\\ paths cannot slip past the patch-target guard, FOMOD option folders count."""
+    # RedirectStateTests supplies the setup; its own tests already ran there.
+    test_probe_roaming = None
+    test_probe_home_is_exact_per_path = None
+    test_probe_cleans_folders_it_caused = None
+    test_home_affected = None
+    test_config_set_stops_when_redirected = None
+    test_home_outside_appdata_is_never_blocked = None
+    test_read_only_command_runs_and_skips_log = None
+
 
     def test_doctor_uses_home_check(self):
         os.environ["F4FORGE_HOME"] = str(self.lad / "Fallout4Forge")

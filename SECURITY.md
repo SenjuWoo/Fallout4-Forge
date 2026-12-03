@@ -16,8 +16,12 @@ What the forge does and does not do:
   Papyrus compiler, Archive2, xwmaencode and LipGenerator, Caprica, Champollion,
   Spriggit, texconv, Blender, xmake/MSVC, the .NET records worker). Every run has
   a timeout and receives its arguments as a list, never as a shell string.
-- Network access happens only in `f4forge tools sync --approve`, which downloads
-  the pinned assets in `tools.lock.json` and verifies each SHA-256 before
-  extracting it. `GH_TOKEN` is honoured when set and never printed.
+- Network access happens in three places, each an explicit command:
+  `f4forge tools sync --approve` downloads the pinned assets in `tools.lock.json`
+  and verifies each SHA-256 before extracting it (`tools pin`, a maintainer
+  command, reads release metadata); `f4forge nexus mod|find` sends a read-only
+  query to the public Nexus Mods API; `f4forge worker build` lets `dotnet`
+  restore the packages pinned in `packages.lock.json`. `GH_TOKEN` is honoured
+  when set and never printed.
 - Scans packages for private paths and common secret formats so you do not
   publish one by accident. It never prints a full secret.

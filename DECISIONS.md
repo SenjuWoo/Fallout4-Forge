@@ -82,3 +82,19 @@ Settled during planning (PLAN.md, D1-D15). Not reopened by the build.
   home's nearest existing folder must not reappear at the same relative path in a package LocalCache. Measured:
   writes into the existing real home and into %LOCALAPPDATA%\Temp are not redirected; a new top-level
   %LOCALAPPDATA% folder is. A blocked process gets one line and a fix; the invocation log is skipped there.
+- B22 (0.3.0 U19, supersedes the framework choice in B13) The worker targets net10.0: .NET 9 left support on
+  2026-11-10 and Mutagen.Bethesda.Fallout4 0.54.4 ships a net10.0 build. The lock file was regenerated
+  (`dotnet restore --force-evaluate`, 42 -> 31 packages, no version moved) and builds restore in locked mode.
+- B23 (0.3.0 U24, U32) `f4forge verify` is the gate; `--quick` is the per-edit loop. PLAN.md holds only the open
+  work order; finished orders are in docs/PLAN-ARCHIVE.md so the mandated read stays small.
+- B24 (0.3.0 U01-U06) Writers share `guards.py`: the protected roots are the game folder, Data and mod-manager
+  staging; in-place writes go through `copy_replace` (temp file + rename) so a hardlink into staging is replaced,
+  never written through. Deploy receipts are keyed by the resolved target path.
+- B25 (0.3.0 U20) `records merge-leveled` is a port of Wrye Bash's ListsMerger (scanModFile, merge_list), not a
+  reimplementation of its description: the port equals the installed Bashed Patch on 167 of 167 shared lists.
+  Lists with only an origin and one override are not written. BashTags files apply after LOOT tags.
+- B26 (0.3.0 U23) BA2 writers refuse non-ASCII names: the three vanilla non-ASCII entries carry hashes no
+  encoding reproduces (one hashes 0xED as 0xFA, one stops at 0xE1), and two samples are not a rule.
+- B27 (0.3.0 U26) Release assets come from `scripts/release.py` (zip built twice, SHA-256, manifest, receipt);
+  the workflow adds a signed build provenance attestation. An SBOM is not shipped: the release is source only,
+  and the manifest lists the pins of both lock files.

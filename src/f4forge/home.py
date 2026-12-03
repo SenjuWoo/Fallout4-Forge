@@ -62,7 +62,10 @@ def set_config(pairs: dict[str, str | None]) -> dict:
     cfg = load_config()
     for k, v in pairs.items():
         if v:
-            cfg[k] = str(Path(v))
+            # a relative path would mean a different folder from every other working directory; an absolute one is
+            # kept as typed (resolve() would turn a mapped drive into its UNC path)
+            p = Path(v).expanduser()
+            cfg[k] = str(p if p.is_absolute() else p.resolve())
         else:
             cfg.pop(k, None)
     save_json(config_path(), cfg)

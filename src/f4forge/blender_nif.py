@@ -36,10 +36,12 @@ def main():
             o.select_set(True)
         if meshes:
             bpy.context.view_layer.objects.active = meshes[0]
-        res = bpy.ops.export_scene.pynifly(filepath=out, target_game="FO4")
-        # PyNifly 30.3 returns an empty set after a successful export, so the file is the evidence.
         import os
-        if "CANCELLED" in res or not os.path.isfile(out):
+        before = os.stat(out).st_mtime_ns if os.path.isfile(out) else None
+        res = bpy.ops.export_scene.pynifly(filepath=out, target_game="FO4")
+        # PyNifly 30.3 returns an empty set after a successful export, so the file is the evidence; a file left by
+        # an earlier run (same mtime) is not.
+        if "CANCELLED" in res or not os.path.isfile(out) or os.stat(out).st_mtime_ns == before:
             raise RuntimeError(f"export returned {res} and wrote no file")
     return {"ok": True, "meshes": len(meshes), "objects": len(bpy.context.scene.objects),
             "blender": bpy.app.version_string}

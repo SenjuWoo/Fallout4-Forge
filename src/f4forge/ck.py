@@ -9,14 +9,14 @@ the Creation Kit wrote, in a receipt under the forge home. These are, with deplo
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import time
 from pathlib import Path
 
+from .guards import copy_replace
 from .home import home_dir, require_writable
-from .util import ForgeError, ci_child, ci_path, run, save_json, sha256_file
+from .util import ForgeError, ci_child, ci_path, load_json, run, save_json, sha256_file
 
 PRECOMBINE_FOLLOWUPS = ["-CompressPSG:{plugin}", "-BuildCDX:{plugin}"]
 
@@ -94,11 +94,14 @@ def run_job(kind: str, game_root: Path, plugin: str, approve: bool, mode: str = 
             break
     after = _snapshot(data)
     written = sorted(k for k, v in after.items() if before.get(k) != v)
-    receipt = {"job": kind, "plugin": plugin, "runs": runs, "written": written,
+    ok = len(runs) == len(cmds) and all(r["exit"] == 0 and not r["error"] for r in runs)
+    receipt = {"job": kind, "plugin": plugin, "ok": ok, "runs": runs, "written": written,
                "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
     rp = home_dir() / "ck-runs" / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind}.json"
     save_json(rp, receipt)
-    out.update(runs=runs, written=written, receipt=str(rp))
+    out.update(ok=ok, runs=runs, written=written, receipt=str(rp))
+    if not ok:
+        out["fix"] = "read runs[].error / exit; the Creation Kit must start from the game folder (f4forge ck info)"
     return out
 
 
@@ -106,6 +109,23 @@ def run_job(kind: str, game_root: Path, plugin: str, approve: bool, mode: str = 
 
 def _receipt_path() -> Path:
     return home_dir() / "ckpe-receipt.json"
+
+
+def _read_receipt() -> dict | None:
+    rp = _receipt_path()
+    if not rp.is_file():
+        return None
+    try:
+        rec = load_json(rp)
+    except (OSError, ValueError) as e:
+        rec, why = None, str(e)
+    else:
+        why = "not a CKPE receipt"
+    if not (isinstance(rec, dict) and isinstance(rec.get("installed"), list) and isinstance(rec.get("backups"), dict)):
+        raise ForgeError(f"CKPE receipt {rp} cannot be read ({why})",
+                         f"restore it from a backup; or delete {rp} (the CKPE files in the game folder then count as not "
+                         "installed by the forge)")
+    return rec
 
 
 def ckpe_install(game_root: Path, approve: bool) -> dict:
@@ -129,43 +149,69 @@ def ckpe_install(game_root: Path, approve: bool) -> dict:
         out["hint"] = "rerun with --approve; existing files are backed up and f4forge ck ckpe-uninstall --approve restores them"
         return out
     require_writable("ck ckpe-install --approve")
+    # A reinstall merges into the receipt: the backups taken first (the files as they were before CKPE) are kept,
+    # and a file whose hash is one the forge installed is CKPE's own, never backed up as an original.
+    old = _read_receipt() or {"installed": [], "backups": {}}
     backup = home_dir() / "ckpe-backup" / time.strftime("%Y%m%d-%H%M%S")
-    rec = {"installed": [], "backups": {}, "backup_dir": str(backup), "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    for p in files:
-        rel = p.relative_to(staged)
-        dest = game_root / rel
-        if dest.exists():
-            b = backup / rel
-            b.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dest, b)
-            rec["backups"][rel.as_posix()] = str(b)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(p, dest)
-        rec["installed"].append({"file": rel.as_posix(), "sha256": sha256_file(dest)})
-    save_json(_receipt_path(), rec)
-    out.update(installed=len(rec["installed"]), backed_up=len(rec["backups"]), receipt=str(_receipt_path()))
+    installed = {r["file"]: r["sha256"] for r in old["installed"]}
+    ours = set(installed.values())
+    rec = {"installed": [], "backups": dict(old["backups"]), "backup_dir": old.get("backup_dir", str(backup)),
+           "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    new_backups = 0
+
+    def save():
+        rec["installed"] = [{"file": f, "sha256": h} for f, h in installed.items()]
+        save_json(_receipt_path(), rec)
+    try:
+        for p in files:
+            rel = p.relative_to(staged).as_posix()
+            dest = game_root / rel
+            if dest.is_file() and rel not in rec["backups"] and sha256_file(dest) not in ours:
+                b = backup / rel
+                if b.exists():
+                    b = b.with_name(b.name + f".{time.time_ns()}")
+                b.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, b)
+                rec["backups"][rel] = str(b)
+                new_backups += 1
+            installed[rel] = sha256_file(p)
+            save()  # before the write: a stop in between leaves the file owned, never orphaned
+            copy_replace(p, dest)
+    finally:
+        save()
+    out.update(installed=len(files), backed_up=new_backups, backups_total=len(rec["backups"]), receipt=str(_receipt_path()))
     return out
 
 
 def ckpe_uninstall(game_root: Path, approve: bool) -> dict:
-    rp = _receipt_path()
-    if not rp.is_file():
+    rec = _read_receipt()
+    if rec is None:
         raise ForgeError("no CKPE receipt: the forge did not install CKPE", "nothing to undo")
-    rec = json.loads(rp.read_text(encoding="utf-8"))
+    rp = _receipt_path()
     out = {"remove": [r["file"] for r in rec["installed"]], "restore": list(rec["backups"]), "dry_run": not approve}
     if not approve:
         return out
     require_writable("ck ckpe-uninstall --approve")
-    skipped = []
-    for r in rec["installed"]:
-        dest = game_root / r["file"]
-        if dest.is_file() and sha256_file(dest) != r["sha256"]:
-            skipped.append(r["file"])  # changed since install: not ours any more
-            continue
-        if r["file"] in rec["backups"]:
-            shutil.copy2(rec["backups"][r["file"]], dest)
-        elif dest.is_file():
-            dest.unlink()
-    rp.unlink()
+    skipped, left = [], list(rec["installed"])
+    try:
+        for r in list(rec["installed"]):
+            dest = game_root / r["file"]
+            if dest.is_file() and sha256_file(dest) != r["sha256"]:
+                skipped.append(r["file"])  # changed since install: not ours any more; entry and backup stay
+                continue
+            if r["file"] in rec["backups"]:
+                copy_replace(rec["backups"][r["file"]], dest)
+                del rec["backups"][r["file"]]
+            elif dest.is_file():
+                dest.unlink()
+            left.remove(r)
+    finally:
+        rec["installed"] = left
+        if left:
+            save_json(rp, rec)
+        else:
+            rp.unlink(missing_ok=True)
     out.update(done=True, skipped_changed=skipped)
+    if left:
+        out["receipt_kept"] = str(rp)
     return out

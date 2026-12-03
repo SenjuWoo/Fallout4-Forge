@@ -32,6 +32,36 @@ $skillHomes = @(
 
 function Step($text) { Write-Host "== $text" }
 
+# The user PATH is edited in the registry as stored: %VAR% entries stay unexpanded and the value keeps its kind
+# (REG_EXPAND_SZ stays REG_EXPAND_SZ). It is written only when an entry is really added or removed ($true then).
+function Update-UserPath {
+  param([string]$Add, [string]$Remove, [string]$SubKey = 'Environment')
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($SubKey)
+  try {
+    $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+    $raw = ''
+    if ($key.GetValueNames() -contains 'Path') {
+      $kind = $key.GetValueKind('Path')
+      $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    }
+    $parts = @($raw -split ';' | Where-Object { $_ })
+    $new = $parts
+    if ($Add -and ($parts -notcontains $Add)) { $new = @($parts + $Add) }
+    if ($Remove) { $new = @($parts | Where-Object { $_ -ne $Remove }) }
+    if ($new.Count -eq $parts.Count) { return $false }
+    $key.SetValue('Path', ($new -join ';'), $kind)
+  } finally {
+    $key.Close()
+  }
+  if ($SubKey -eq 'Environment') {
+    # Tell running programs the environment changed, as SetEnvironmentVariable does: setting and removing a
+    # throwaway user variable through it broadcasts WM_SETTINGCHANGE.
+    [Environment]::SetEnvironmentVariable('F4FORGE_PATH_REFRESH', '1', 'User')
+    [Environment]::SetEnvironmentVariable('F4FORGE_PATH_REFRESH', $null, 'User')
+  }
+  return $true
+}
+
 # Packaged-app guard, before anything is written. A shell started by a packaged (MSIX) app can have every
 # %LOCALAPPDATA% write redirected into that app's LocalCache, where no other program sees it. The check lives in
 # src\f4forge\redirect.py (standard library only) so the installer and the test suite share one implementation.
@@ -107,11 +137,7 @@ $lines = @(
 [IO.File]::WriteAllText($launcher, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
 Write-Host "launcher: $launcher"
 if (-not $NoPath) {
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  if (-not $userPath) { $userPath = '' }
-  $parts = @($userPath -split ';' | Where-Object { $_ })
-  if ($parts -notcontains $binDir) {
-    [Environment]::SetEnvironmentVariable('Path', (($parts + $binDir) -join ';'), 'User')
+  if (Update-UserPath -Add $binDir) {
     Write-Host "added $binDir to the user PATH; open a new terminal to use 'f4forge'"
   } else {
     Write-Host 'user PATH already has the launcher folder'
@@ -150,8 +176,16 @@ if (-not $NoAgentIntegration) {
   foreach ($t in $skillHomes) {
     $dest = Join-Path $t 'fallout4-forge'
     if (Test-Path $dest) {
-      $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-      $backup = Join-Path $forgeHome ('skill-backup\' + (Split-Path (Split-Path $t -Parent) -Leaf) + "-$stamp")
+      # Exactly one previous copy per provider: skill-backup\<provider>\fallout4-forge. Older stamped copies
+      # (<provider>-yyyyMMdd-HHmmss, matched exactly so .kimi never takes .kimi-code's) are pruned.
+      $provider = Split-Path (Split-Path $t -Parent) -Leaf
+      $backupRoot = Join-Path $forgeHome 'skill-backup'
+      $backup = Join-Path $backupRoot $provider
+      if (Test-Path $backupRoot) {
+        $stamped = '^' + [regex]::Escape($provider) + '-\d{8}-\d{6}$'
+        Get-ChildItem -Path $backupRoot -Directory | Where-Object { $_.Name -match $stamped } | Remove-Item -Recurse -Force
+      }
+      if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
       New-Item -ItemType Directory -Force -Path $backup | Out-Null
       Copy-Item -Recurse -Force $dest $backup
       Remove-Item -Recurse -Force $dest

@@ -23,9 +23,14 @@ def role_for(name: str) -> str:
 
 def inspect(path: Path, role: str | None = None) -> dict:
     path = Path(path)
-    info = dds.parse(path.read_bytes())
     r = rules()
     role = role or role_for(path.name)
+    if role not in r["roles"]:
+        raise ForgeError(f"unknown texture role {role}", "roles: " + ", ".join(r["roles"]))
+    try:
+        info = dds.parse(path.read_bytes())
+    except ForgeError as e:
+        raise ForgeError(f"{path.name}: {e}", e.fix)
     rr = r["roles"][role]
     errors, warnings = [], []
     w, h = info["width"], info["height"]

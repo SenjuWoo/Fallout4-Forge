@@ -1,8 +1,44 @@
 # Changelog
 
-Unreleased (documentation only, no version change): README rewritten with a cover image, terminal shots from
-real runs against an installed game (`docs/presentation/`), the tour verified end to end, installer and
-uninstaller switches and the real exit-code meanings; icon in `docs/icon.svg`.
+## 0.3.0 - 2026-12-03
+
+Quality release: every promise checked against the code, hostile input handled, writes confined.
+
+- `f4forge verify` is the one gate: doctor, knowledge, version mirrors, tool lock, selftest, the full suite, a
+  worker call, both Papyrus compilers, installed archives, index age and a byte-identical source archive, ending in
+  a `failures` list that names check, file and cause. `verify --quick` runs in a few seconds.
+- Writes: deploy receipts are keyed by the target path (two folders named `Data` no longer share one); the first
+  backup of an original is kept; receipts are saved as a run proceeds and kept while anything is left to undo;
+  `ck ckpe-install` twice keeps the first originals; in-place copies replace a file instead of writing through a
+  hardlink into mod-manager staging; `--enable-plugin` keeps the encoding of plugins.txt, writes it atomically and
+  `undeploy` removes the line it added.
+- Guards: `records new|override`, `fomod build|test-install`, `package`, `new` and `framework build` refuse a target
+  inside the game folder, Data or staging. BA2 extract and FOMOD installs refuse `..`, alternate streams, device
+  names and names that differ only in case. The Papyrus decompile route no longer writes outside its cache.
+- Corrupt input is a named failure, not a hang or a crash: DDS mip counts, BA2 file counts and inflate sizes,
+  plugin records past the end of the file, truncated PEX, NIF, PE and TES4 headers, bad BGSM and voice values.
+- Records: overriding a WRLD or QUST copies the record without its children (222 MB -> under 1 MB for a
+  worldspace); CELL, REFR and INFO overrides work; `merge-leveled` is a port of Wrye Bash's merger and equals an
+  installed Bashed Patch on 167 of 167 shared lists (entries, header fields and flags); `validate` reports links of
+  the wrong record type and honours the light-plugin floor; plugins.txt with a BOM is read; a stale index or a
+  stale worker is named instead of used; `records show` adds the record's fields.
+- The records worker targets .NET 10 (.NET 9 left support in November 2026).
+- Errors: a missing input file is exit 2 with the path; usage errors suggest the nearest command and print the
+  usage line; the invocation log records the failure message and rolls over at 1 MB.
+- Papyrus: a failed compile no longer reports success when an older .pex exists; relative script paths compile.
+- Installer: the user PATH keeps its registry type and unexpanded `%VAR%` entries; one skill backup per provider;
+  `Uninstall.ps1 -RemoveHome` stops when live receipts exist (`-Force` continues).
+- `tools sync`: a moved pin removes the folder it replaces, downloads must be https and are size-bound, a failed
+  clone is cleaned up, and a reinstall swaps folders instead of deleting first.
+- `package --archives --fomod` keeps option files out of the BA2. BA2 writers stream (peak memory 160 MB -> 8 MB
+  for a 160 MB input) and refuse non-ASCII names. NIF checks resolve authoring paths (`C:\...\Data\materials\x`)
+  and read effect-shader textures.
+- MCP: stateless results carry the server identity; the tool list carries `ttlMs` and `cacheScope`; tool results
+  also carry `structuredContent`.
+- Faster: the test suite no longer copies real tool folders; doctor probes tools side by side; `asset_source`
+  loads the asset index once.
+- Releases ship a manifest, a build receipt and signed build provenance beside the zip and its SHA-256.
+- Removed: `sum_ok` from `audio` output (it compared a value with itself).
 
 ## 0.2.0 - 2026-12-01
 

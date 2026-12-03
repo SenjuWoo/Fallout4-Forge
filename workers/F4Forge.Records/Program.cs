@@ -106,8 +106,12 @@ internal static class Program
         dataFolder = Str(req, "data_folder") ?? throw new Failure("data_folder missing");
         var names = req["load_order"]?.AsArray().Select(n => n!.GetValue<string>()).ToList() ?? throw new Failure("load_order missing");
         var mods = new List<IFallout4ModGetter>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var n in names)
         {
+            // Plugin names are case-insensitive: one plugin listed twice would override itself.
+            if (!seen.Add(Path.GetFileName(n)))
+                throw new Failure($"{Path.GetFileName(n)} is in the load order twice", "name each plugin once (names are case-insensitive)");
             var path = Path.IsPathRooted(n) ? n : Path.Combine(dataFolder, n);
             if (!File.Exists(path)) throw new Failure($"plugin not found: {path}");
             mods.Add(Fallout4Mod.CreateFromBinaryOverlay(path, Fallout4Release.Fallout4));
@@ -171,10 +175,10 @@ internal static class Program
                     if (nm == null || nm.IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 }
                 if (!seen.Add(r.FormKey)) continue;
-                var o = Brief(r);
-                var chain = new JsonArray();
-                foreach (var ctx in cache.ResolveAllContexts(r.FormKey, t ?? typeof(IMajorRecordGetter)))
-                    chain.Add(ctx.ModKey.FileName.String);
+                var ctxs = cache.ResolveAllContexts(r.FormKey, t ?? typeof(IMajorRecordGetter)).ToList();
+                // EditorID and name as the winning override has them, not the version that matched first.
+                var o = Brief(ctxs.Count > 0 ? (IMajorRecordGetter)ctxs[0].Record : r);
+                var chain = new JsonArray(ctxs.Select(c => (JsonNode)c.ModKey.FileName.String).ToArray());
                 o["winning"] = chain.Count > 0 ? chain[0]!.GetValue<string>() : mod.ModKey.FileName.String;
                 o["override_chain"] = chain;
                 hits.Add(o);
@@ -198,7 +202,49 @@ internal static class Program
         o["record_flags"] = r.MajorRecordFlagsRaw;
         o["form_version"] = (r as IFallout4MajorRecordGetter)?.FormVersion;
         o["links"] = new JsonArray(r.EnumerateFormLinks().Select(l => (JsonNode)l.FormKey.ToString()).Distinct().Take(200).ToArray());
+        // The field walk is reflection over every record type: a failure there drops "fields", never the verb.
+        try { o["fields"] = ToJson(CopyWithoutChildren(r)); }
+        catch (Exception e) { o["fields_error"] = $"{e.GetType().Name}: {e.Message}"; }
         o["text"] = r.ToString();
+        return o;
+    }
+
+    // A value as JSON: Mutagen property names (the keys plugin export writes and patch "set" paths use), links as
+    // FormKeys, enums by name, bytes as hex. Child records (cells, topics, ...) are not part of a record's fields.
+    private static readonly HashSet<string> SkipFields = new() { "Registration", "StaticRegistration", "MajorRecordFlagsRaw" };
+
+    private static JsonNode? ToJson(object? v, int depth = 0)
+    {
+        switch (v)
+        {
+            case null: return null;
+            case string s: return s;
+            case bool b: return b;
+            case Enum e: return e.ToString();
+            case FormKey fk: return fk.IsNull ? null : fk.ToString();
+            case IFormLinkGetter l: return l.IsNull ? null : l.FormKey.ToString();
+            case Mutagen.Bethesda.Strings.ITranslatedStringGetter ts: return ts.String;
+            case IMajorRecordGetter when depth > 0: return null;
+            case IEnumerable<byte> bytes: return System.Convert.ToHexString(bytes.Take(4096).ToArray());
+            case Type or Delegate: return null;
+        }
+        var t = v.GetType();
+        if (t.IsPrimitive || v is decimal)
+        {
+            try { return JsonSerializer.SerializeToNode(v, t); } catch (ArgumentException) { return v.ToString(); }
+        }
+        if (depth > 5) return v.ToString();
+        if (v is System.Collections.IEnumerable seq)
+            return new JsonArray(seq.Cast<object?>().Where(x => x is not IMajorRecordGetter).Take(500).Select(x => ToJson(x, depth + 1)).ToArray());
+        var o = new JsonObject();
+        foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(p => p.MetadataToken))
+        {
+            if (p.GetIndexParameters().Length > 0 || SkipFields.Contains(p.Name)) continue;
+            object? val;
+            try { val = p.GetValue(v); } catch (Exception) { continue; }
+            if (val is IMajorRecordGetter) continue;
+            o[p.Name] = ToJson(val, depth + 1);
+        }
         return o;
     }
 
@@ -216,6 +262,12 @@ internal static class Program
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
         Directory.CreateDirectory(dir);
+        // A worker killed mid-write leaves its temp folder behind; clear ones older than an hour (never a live one).
+        foreach (var old in Directory.EnumerateDirectories(dir, ".f4forge-write-*"))
+        {
+            try { if (Directory.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddHours(-1)) Directory.Delete(old, true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
         // Mutagen checks the file name against the ModKey, so the temp copy keeps the real name in its own folder.
         var tmpDir = Path.Combine(dir, ".f4forge-write-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(tmpDir);
@@ -238,16 +290,105 @@ internal static class Program
         var target = Str(req, "target") ?? throw new Failure("target plugin path missing");
         var fk = ParseFormKey(Str(req, "formkey") ?? throw new Failure("formkey missing"));
         var cache = mods.ToImmutableLinkCache();
+        var mod = OpenOrCreate(target, req);
+        var copy = AddOverride(mod, cache, fk, out var from);
+        Write(mod, target, mods);
+        return new JsonObject { ["ok"] = true, ["target"] = target, ["override"] = Brief(copy), ["from"] = from };
+    }
+
+    // The one way a record is overridden into the target (records override and patch op "override"). Nested
+    // records (cells, references, topics, responses) go through the link-cache context, which files them under
+    // their parent; worldspaces and quests are copied without their child records.
+    private static IMajorRecord AddOverride(Fallout4Mod mod, ILinkCache<IFallout4Mod, IFallout4ModGetter> cache, FormKey fk, out string from)
+    {
+        from = mod.ModKey.FileName.String;
+        var existing = mod.EnumerateMajorRecords().FirstOrDefault(r => r.FormKey == fk);
+        if (existing != null) return existing;
+        if (mod.ModKey == fk.ModKey) throw new Failure("the target plugin owns this record; edit it (patch op edit)");
         if (!cache.TryResolveContext(fk, typeof(IMajorRecordGetter), out var ctx))
             throw new Failure($"{fk} is not in the load order");
-        var mod = OpenOrCreate(target, req);
-        if (mod.ModKey == fk.ModKey) throw new Failure("the target plugin owns this record; edit it directly");
+        from = ctx.ModKey.FileName.String;
         var rec = (IMajorRecordGetter)ctx.Record;
-        var copy = rec.DeepCopy();
-        var group = mod.GetTopLevelGroup(copy.GetType().GetInterfaces().First(i => i.Name == "I" + copy.GetType().Name));
-        group.AddUntyped(copy);
-        Write(mod, target, mods);
-        return new JsonObject { ["ok"] = true, ["target"] = target, ["override"] = Brief(copy), ["from"] = ctx.ModKey.FileName.String };
+        if (rec is IWorldspaceGetter or IQuestGetter)
+        {
+            var copy = CopyWithoutChildren(rec);
+            mod.GetTopLevelGroup(copy.GetType().GetInterfaces().First(i => i.Name == "I" + copy.GetType().Name)).AddUntyped(copy);
+            return copy;
+        }
+        var before = mod.EnumerateMajorRecords().Select(r => r.FormKey).ToHashSet();
+        var o = ctx.GetOrAddAsOverride(mod);
+        StripChildren(o);
+        // Parents the context had to add (a quest and topic for an INFO, a cell for a reference) arrive with all their
+        // children; a parent new to the target keeps only the path down to this record.
+        var child = o.FormKey;
+        for (var p = ctx.Parent; p != null; p = p.Parent)
+        {
+            if (p.Record is not IMajorRecordGetter pg) continue;
+            if (!before.Contains(pg.FormKey) && mod.EnumerateMajorRecords().FirstOrDefault(x => x.FormKey == pg.FormKey) is IMajorRecord copy)
+                KeepOnly(copy, child);
+            child = pg.FormKey;
+        }
+        return o;
+    }
+
+    private static void KeepOnly(IMajorRecord parent, FormKey child)
+    {
+        switch (parent)
+        {
+            case Quest q: q.DialogTopics.RemoveAll(x => x.FormKey != child); q.Scenes.RemoveAll(x => x.FormKey != child); q.DialogBranches.RemoveAll(x => x.FormKey != child); break;
+            case DialogTopic d: d.Responses.RemoveAll(x => x.FormKey != child); break;
+            case Cell c:
+                c.Persistent.RemoveAll(x => x.FormKey != child); c.Temporary.RemoveAll(x => x.FormKey != child);
+                c.NavigationMeshes.RemoveAll(x => x.FormKey != child);
+                if (c.Landscape?.FormKey != child) c.Landscape = null;
+                break;
+        }
+    }
+
+    // A record without its child records: a worldspace's cells, a quest's topics, scenes and branches, a topic's
+    // responses, a cell's references, navmeshes and landscape.
+    private static IMajorRecord CopyWithoutChildren(IMajorRecordGetter r) => r switch
+    {
+        IWorldspaceGetter w => w.DeepCopy(new Worldspace.TranslationMask(true) { SubCells = false, TopCell = false }),
+        IQuestGetter q => q.DeepCopy(new Quest.TranslationMask(true) { DialogTopics = false, Scenes = false, DialogBranches = false }),
+        IDialogTopicGetter d => d.DeepCopy(new DialogTopic.TranslationMask(true) { Responses = false }),
+        ICellGetter c => c.DeepCopy(new Cell.TranslationMask(true) { Persistent = false, Temporary = false, Landscape = false, NavigationMeshes = false }),
+        _ => r.DeepCopy()
+    };
+
+    private static void StripChildren(IMajorRecord r)
+    {
+        switch (r)
+        {
+            case Worldspace w: w.SubCells.Clear(); w.TopCell = null; break;
+            case Quest q: q.DialogTopics.Clear(); q.Scenes.Clear(); q.DialogBranches.Clear(); break;
+            case DialogTopic d: d.Responses.Clear(); break;
+            case Cell c: c.Persistent.Clear(); c.Temporary.Clear(); c.Landscape = null; c.NavigationMeshes.Clear(); break;
+        }
+    }
+
+    private static bool IsLight(IModGetter mod, string target) =>
+        ((IModFlagsGetter)mod).IsSmallMaster || target.EndsWith(".esl", StringComparison.OrdinalIgnoreCase);
+
+    // The one FormID allocator (records new and patch op "new"): the next free object ID at or above the floor.
+    private static IMajorRecord Allocate(Fallout4Mod mod, string target, string sig, string edid, int floor)
+    {
+        var getter = GetterFor(sig);
+        var setter = Types.Value.First(x => x.Getter == getter).Setter ?? throw new Failure($"{sig} has no setter type");
+        IGroup group;
+        try { group = mod.GetTopLevelGroup(setter); }
+        catch (ArgumentException) { throw new Failure($"{sig} records live inside a parent record and cannot be created on their own here", "create them in the Creation Kit"); }
+        var next = Math.Max(mod.ModHeader.Stats.NextFormID, (uint)floor);
+        var used = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey == mod.ModKey).Select(r => r.FormKey.ID).ToHashSet();
+        while (used.Contains(next)) next++;
+        if (IsLight(mod, target) && next > 0xFFF) throw new Failure("no free light-plugin FormID left (max 0xFFF)", "split the plugin or drop the ESL flag");
+        var concrete = typeof(Fallout4Mod).Assembly.GetType(setter.Namespace + "." + setter.Name.Substring(1))
+            ?? throw new Failure($"no concrete class for {setter.Name}");
+        var rec = (IMajorRecord)System.Activator.CreateInstance(concrete, new FormKey(mod.ModKey, next), Fallout4Release.Fallout4)!;
+        rec.EditorID = edid;
+        group.AddUntyped(rec);
+        mod.ModHeader.Stats.NextFormID = next + 1;
+        return rec;
     }
 
     private static JsonObject New(JsonObject req)
@@ -259,21 +400,12 @@ internal static class Program
         var mod = OpenOrCreate(target, req);
         if (mod.EnumerateMajorRecords().Any(r => edid.Equals(r.EditorID, StringComparison.OrdinalIgnoreCase)))
             throw new Failure($"EditorID {edid} already exists in {Path.GetFileName(target)}");
-        var getter = GetterFor(sig);
-        var setter = Types.Value.First(x => x.Getter == getter).Setter ?? throw new Failure($"{sig} has no setter type");
-        var group = mod.GetTopLevelGroup(setter);
-        var light = ((IModFlagsGetter)mod).IsSmallMaster || target.EndsWith(".esl", StringComparison.OrdinalIgnoreCase);
-        var floor = Int(req, "floor", 0x800);
-        var next = Math.Max(mod.ModHeader.Stats.NextFormID, (uint)floor);
-        var used = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey == mod.ModKey).Select(r => r.FormKey.ID).ToHashSet();
-        while (used.Contains(next)) next++;
-        if (light && next > 0xFFF) throw new Failure("no free light-plugin FormID left (max 0xFFF)", "split the plugin or drop the ESL flag");
-        var fk = new FormKey(mod.ModKey, next);
-        var concrete = typeof(Fallout4Mod).Assembly.GetType(setter.Namespace + "." + setter.Name.Substring(1))
-            ?? throw new Failure($"no concrete class for {setter.Name}");
-        var rec = (IMajorRecord)System.Activator.CreateInstance(concrete, fk, Fallout4Release.Fallout4)!;
-        rec.EditorID = edid;
         var script = Str(req, "script");
+        if (script != null && !sig.Equals("QUST", StringComparison.OrdinalIgnoreCase))
+            throw new Failure($"attaching a script on create is supported for QUST here, not {sig}", "attach it in the Creation Kit or override the record");
+        var rec = Allocate(mod, target, sig, edid, Int(req, "floor", 0x800));
+        var light = IsLight(mod, target);
+        var next = rec.FormKey.ID;
         if (rec is Quest quest)
         {
             if (script != null)
@@ -287,12 +419,6 @@ internal static class Program
                 quest.Data.Flags |= Quest.Flag.StartGameEnabled;
             }
         }
-        else if (script != null)
-        {
-            throw new Failure($"attaching a script on create is supported for QUST here, not {sig}", "attach it in the Creation Kit or override the record");
-        }
-        group.AddUntyped(rec);
-        mod.ModHeader.Stats.NextFormID = next + 1;
         Write(mod, target, lo);
         return new JsonObject { ["ok"] = true, ["target"] = target, ["record"] = Brief(rec), ["light"] = light, ["object_id"] = $"{next:X6}" };
     }
@@ -338,11 +464,14 @@ internal static class Program
             }
         }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outPath))!);
-        using (var w = new StreamWriter(outPath, false, new System.Text.UTF8Encoding(false)))
+        // Written beside the index and renamed over it, so a failed run never leaves half an index.
+        var tmp = outPath + ".tmp";
+        using (var w = new StreamWriter(tmp, false, new System.Text.UTF8Encoding(false)))
         {
             foreach (var (fk, v) in win)
                 w.WriteLine(new JsonObject { ["edid"] = v.Edid, ["formkey"] = fk.ToString(), ["type"] = v.Sig, ["winning"] = v.Mod }.ToJsonString());
         }
+        File.Move(tmp, outPath, true);
         return new JsonObject { ["ok"] = true, ["plugins"] = mods.Count, ["scanned"] = scanned, ["records"] = win.Count, ["out"] = outPath };
     }
 
@@ -391,9 +520,9 @@ internal static class Program
             if (!known.Contains(m.Master)) errors.Add(new JsonObject { ["code"] = "MISSING-MASTER", ["message"] = $"master {m.Master} is not in the load order" });
         var all = mods.Where(m => m.ModKey != mod.ModKey).Append(mod).ToList();
         var cache = all.ToImmutableLinkCache();
-        var light = ((IModFlagsGetter)mod).IsSmallMaster || target.EndsWith(".esl", StringComparison.OrdinalIgnoreCase);
+        var light = IsLight(mod, target);
         var floor = Int(req, "floor", 0x800);
-        int records = 0, dangling = 0;
+        int records = 0, dangling = 0, wrongType = 0;
         foreach (var r in mod.EnumerateMajorRecords())
         {
             records++;
@@ -407,9 +536,14 @@ internal static class Program
                     dangling++;
                     if (dangling <= 50) errors.Add(new JsonObject { ["code"] = "DANGLING-LINK", ["message"] = $"{r.FormKey} ({r.EditorID}) links to missing {l.FormKey}" });
                 }
+                else if (!cache.TryResolve(l.FormKey, l.Type, out _))
+                {
+                    wrongType++;
+                    if (wrongType <= 50) errors.Add(new JsonObject { ["code"] = "WRONG-TYPE", ["message"] = $"{r.FormKey} ({r.EditorID}) links to {l.FormKey}, which is not a {l.Type.Name[1..].Replace("Getter", "")}" });
+                }
             }
         }
-        return new JsonObject { ["ok"] = errors.Count == 0, ["target"] = target, ["records"] = records, ["light"] = light, ["dangling_links"] = dangling, ["errors"] = errors, ["warnings"] = warnings };
+        return new JsonObject { ["ok"] = errors.Count == 0, ["target"] = target, ["records"] = records, ["light"] = light, ["dangling_links"] = dangling, ["wrong_type_links"] = wrongType, ["errors"] = errors, ["warnings"] = warnings };
     }
 
     // --- patch: a plan of operations applied to one target plugin -------------------------------------------
@@ -436,9 +570,9 @@ internal static class Program
             {
                 rec = kind switch
                 {
-                    "override" => EnsureOverride(mod, cache, ParseFormKey(Str(op, "formkey") ?? throw new Failure("formkey missing"))),
+                    "override" => AddOverride(mod, cache, ParseFormKey(Str(op, "formkey") ?? throw new Failure("formkey missing")), out _),
                     "edit" => FindInTarget(mod, op),
-                    "new" => CreateRecord(mod, op, req),
+                    "new" => CreateRecord(mod, target, op, req),
                     _ => throw new Failure($"unknown op {kind}", "use override, edit or new")
                 };
                 var changes = new JsonArray();
@@ -471,18 +605,6 @@ internal static class Program
         return new JsonObject { ["ok"] = true, ["target"] = target, ["operations"] = done.Count, ["results"] = done };
     }
 
-    private static IMajorRecord EnsureOverride(Fallout4Mod mod, ILinkCache<IFallout4Mod, IFallout4ModGetter> cache, FormKey fk)
-    {
-        var existing = mod.EnumerateMajorRecords().FirstOrDefault(r => r.FormKey == fk);
-        if (existing != null) return existing;
-        if (mod.ModKey == fk.ModKey) throw new Failure("the target plugin owns this record; use op edit");
-        if (!cache.TryResolveContext(fk, typeof(IMajorRecordGetter), out var ctx))
-            throw new Failure($"{fk} is not in the load order");
-        var copy = ((IMajorRecordGetter)ctx.Record).DeepCopy();
-        mod.GetTopLevelGroup(copy.GetType().GetInterfaces().First(x => x.Name == "I" + copy.GetType().Name)).AddUntyped(copy);
-        return copy;
-    }
-
     private static IMajorRecord FindInTarget(Fallout4Mod mod, JsonObject op)
     {
         var fks = Str(op, "formkey");
@@ -492,27 +614,19 @@ internal static class Program
         return r ?? throw new Failure($"no record {fks ?? edid} in the target plugin", "override or create it first");
     }
 
-    private static IMajorRecord CreateRecord(Fallout4Mod mod, JsonObject op, JsonObject req)
+    private static IMajorRecord CreateRecord(Fallout4Mod mod, string target, JsonObject op, JsonObject req)
     {
         var sig = Str(op, "type") ?? throw new Failure("type missing");
         var edid = Str(op, "edid") ?? throw new Failure("edid missing");
         var existing = mod.EnumerateMajorRecords().FirstOrDefault(r => edid.Equals(r.EditorID, StringComparison.OrdinalIgnoreCase));
-        if (existing != null) return existing; // re-running a plan converges instead of failing
-        var getter = GetterFor(sig);
-        var setter = Types.Value.First(x => x.Getter == getter).Setter ?? throw new Failure($"{sig} has no setter type");
-        var light = ((IModFlagsGetter)mod).IsSmallMaster;
-        var floor = Int(req, "floor", 0x800);
-        var next = Math.Max(mod.ModHeader.Stats.NextFormID, (uint)floor);
-        var used = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey == mod.ModKey).Select(r => r.FormKey.ID).ToHashSet();
-        while (used.Contains(next)) next++;
-        if (light && next > 0xFFF) throw new Failure("no free light-plugin FormID left (max 0xFFF)", "split the plugin or drop the ESL flag");
-        var concrete = typeof(Fallout4Mod).Assembly.GetType(setter.Namespace + "." + setter.Name.Substring(1))
-            ?? throw new Failure($"no concrete class for {setter.Name}");
-        var rec = (IMajorRecord)System.Activator.CreateInstance(concrete, new FormKey(mod.ModKey, next), Fallout4Release.Fallout4)!;
-        rec.EditorID = edid;
-        mod.GetTopLevelGroup(setter).AddUntyped(rec);
-        mod.ModHeader.Stats.NextFormID = next + 1;
-        return rec;
+        if (existing != null)
+        {
+            // Re-running a plan converges instead of failing, but only onto a record of the same type.
+            if (SigOf(existing).Equals(sig, StringComparison.OrdinalIgnoreCase)) return existing;
+            throw new Failure($"EditorID {edid} already belongs to a {SigOf(existing)} record ({existing.FormKey}) in the target, not a {sig.ToUpperInvariant()}",
+                              "pick another EditorID");
+        }
+        return Allocate(mod, target, sig, edid, Int(req, "floor", 0x800));
     }
 
     private static (object Owner, PropertyInfo Prop) Walk(object root, string path)
@@ -544,7 +658,7 @@ internal static class Program
         return null;
     }
 
-    private static object? Convert(JsonNode? value, Type type, object? current)
+    private static object? Convert(JsonNode? value, Type type)
     {
         var t = Nullable.GetUnderlyingType(type) ?? type;
         if (value == null) return null;
@@ -575,18 +689,28 @@ internal static class Program
         var (owner, prop) = Walk(rec, path);
         if (!prop.CanWrite)
         {
-            // Link properties are often get-only objects with SetTo(FormKey).
+            // Link properties are often get-only objects with SetTo(FormKey) / SetToNull().
             var cur = prop.GetValue(owner);
             var setTo = cur?.GetType().GetMethod("SetTo", new[] { typeof(FormKey) });
             if (cur != null && setTo != null && value != null) { setTo.Invoke(cur, new object[] { ParseFormKey(value.GetValue<string>()) }); return; }
+            var setNull = cur?.GetType().GetMethod("SetToNull", Type.EmptyTypes);
+            if (cur != null && setNull != null && value == null) { setNull.Invoke(cur, null); return; }
             throw new Failure($"{path} is read-only");
         }
-        prop.SetValue(owner, Convert(value, prop.PropertyType, prop.GetValue(owner)));
+        // SetValue(null) on a plain value type would silently store 0.
+        if (value == null && prop.PropertyType.IsValueType && Nullable.GetUnderlyingType(prop.PropertyType) == null)
+            throw new Failure($"{path} cannot be null (it is a {prop.PropertyType.Name})", "set a value instead");
+        prop.SetValue(owner, Convert(value, prop.PropertyType));
     }
+
+    private static bool IsListType(Type t) =>
+        typeof(System.Collections.IList).IsAssignableFrom(t) || (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IList<>));
 
     private static int EditList(object rec, string path, JsonNode? value, bool add)
     {
         var (owner, prop) = Walk(rec, path);
+        if (!IsListType(prop.PropertyType))
+            throw new Failure($"{path} is not a list field; {(add ? "add" : "remove")} edits lists such as Keywords or Entries", "use set for a single value");
         var list = prop.GetValue(owner) as System.Collections.IList;
         if (list == null)
         {
@@ -623,7 +747,7 @@ internal static class Program
             {
                 bool present = list.Cast<object>().Any(x => KeyOf(x) == fk);
                 if (present) continue;
-                list.Add(Convert(item, elem, null));
+                list.Add(Convert(item, elem));
                 n++;
             }
             else
@@ -663,10 +787,21 @@ internal static class Program
         _ => null
     };
 
-    // --- merge-leveled: one record per contested leveled list, entries merged from every override ------------
-    // Wrye Bash semantics (see the loop): additions from every plugin, removals only from Delev plugins, level
-    // and count changes only from Relev plugins; mode "all" makes every plugin both. Header fields come from the
-    // winning override. Lists whose result equals the winner are skipped.
+    // --- merge-leveled: Wrye Bash's leveled-list merger, one record per contested list ---------------------------
+    // Ported from wrye-bash Mopy/bash/patcher/patchers/mergers.py (ListsMerger.scanModFile) and
+    // Mopy/bash/brec/common_records.py (AMreLeveledList.merge_list). Versions are merged in load order, origin
+    // first, against a running entry list and a set of "known" references:
+    //  - Relev plugin: drops earlier entries for the references it lists and re-adds its own (so it restores a
+    //    reference a Delev plugin removed), and copies every header field and the flags;
+    //  - Delev plugin: removes the references its masters' versions list and it does not; they stay known, so a
+    //    later untagged plugin that still lists them does not bring them back;
+    //  - every plugin adds the references not known yet; untagged plugins copy the header fields they set and OR
+    //    their flags in.
+    // mode "all" tags every plugin Relev + Delev. A list is written only when the result differs in meaning from
+    // the winning override (entries by reference, level, count, chance none; header fields; flags).
+
+    // Wrye Bash's _top_copy_attrs for FO4 LVLI/LVLN, by Mutagen property name; absent ones are skipped per type.
+    private static readonly string[] HeaderFields = { "ChanceNone", "MaxCount", "Global", "FilterKeywordChances", "EpicLootChance", "OverrideName", "Model" };
 
     private static JsonObject MergeLeveled(JsonObject req)
     {
@@ -681,10 +816,12 @@ internal static class Program
         var targetName = Path.GetFileName(target).ToLowerInvariant();
         var used = mods.Where(m => !exclude.Contains(m.ModKey.FileName.String.ToLowerInvariant()) && m.ModKey.FileName.String.ToLowerInvariant() != targetName).ToList();
         var cache = used.ToImmutableLinkCache();
-        var masters = used.ToDictionary(m => m.ModKey, m => m.ModHeader.MasterReferences.Select(x => x.Master).ToHashSet());
+        // master names lower-cased: plugins write master names in any letter case
+        var masters = used.ToDictionary(m => m.ModKey, m => m.ModHeader.MasterReferences.Select(x => x.Master.FileName.String.ToLowerInvariant()).ToHashSet());
         var mod = OpenOrCreate(target, req);
         var seen = new HashSet<FormKey>();
         var results = new JsonArray();
+        var over255 = new JsonArray();
         int contested = 0, merged = 0, skipped = 0, tooMany = 0;
         foreach (var m in used)
             foreach (var r in m.EnumerateMajorRecords())
@@ -695,47 +832,52 @@ internal static class Program
                 if (chain.Count < 3) continue; // origin + one override: nothing to merge
                 contested++;
                 var copies = chain.Select(c => ((IMajorRecordGetter)c.Record).DeepCopy()).ToList();
-                var lists = copies.Select(EntriesOf).ToList();
-                if (lists.Any(l => l == null)) continue;
-                // Wrye Bash semantics: an entry is identified by what it references, and each plugin's changes are
-                // read against the version it was made from (its base: the latest earlier version that comes from
-                // one of its masters, else the origin). Per override in load order: references it added to its base
-                // are added; Delev plugins remove references they dropped from their base; Relev plugins replace the
-                // level/count of references whose entries differ from their base. mode "all" = Relev + Delev for all.
-                var outList = lists[0]!.Cast<object>().ToList();
+                // A list without entries (the placeholder lists mods inject into) is an empty list, not a skip.
+                var lists = copies.Select(c => EntriesOf(c)?.Cast<object>().ToList() ?? new List<object>()).ToList();
+                var outList = new List<object>(lists[0]);
+                var known = outList.Select(RefKey).ToHashSet();
+                var header = HeaderOf(copies[0]);
                 for (int k = 1; k < lists.Count; k++)
                 {
                     var name = chain[k].ModKey.FileName.String.ToLowerInvariant();
-                    var ov = lists[k]!.Cast<object>().ToList();
-                    var ovRefs = ov.Select(RefOf).ToHashSet();
-                    var mastersOfK = masters.GetValueOrDefault(chain[k].ModKey) ?? new HashSet<ModKey>();
-                    int j = 0;
-                    for (int q = k - 1; q > 0; q--) if (mastersOfK.Contains(chain[q].ModKey)) { j = q; break; }
-                    var baseList = lists[j]!.Cast<object>().ToList();
-                    var baseRefs = baseList.Select(RefOf).ToHashSet();
+                    var mine = lists[k].Select(RefKey).ToHashSet();
+                    var re = all || relev.Contains(name) ? mine : new HashSet<string>();
+                    var de = new HashSet<string>();
                     if (all || delev.Contains(name))
-                        outList.RemoveAll(e => baseRefs.Contains(RefOf(e)) && !ovRefs.Contains(RefOf(e)));
-                    if (all || relev.Contains(name))
-                        foreach (var r2 in ovRefs.Where(baseRefs.Contains).ToList())
-                        {
-                            var mineKeys = ov.Where(e => RefOf(e) == r2).Select(EntryKey).OrderBy(x => x).ToList();
-                            var baseKeys = baseList.Where(e => RefOf(e) == r2).Select(EntryKey).OrderBy(x => x).ToList();
-                            if (mineKeys.SequenceEqual(baseKeys)) continue; // unchanged by this plugin
-                            int at = outList.FindIndex(e => RefOf(e) == r2);
-                            outList.RemoveAll(e => RefOf(e) == r2);
-                            outList.InsertRange(at < 0 ? outList.Count : Math.Min(at, outList.Count), ov.Where(e => RefOf(e) == r2));
-                        }
-                    var present = outList.Select(RefOf).ToHashSet();
-                    foreach (var e in ov)
-                        if (!baseRefs.Contains(RefOf(e)) && !present.Contains(RefOf(e))) outList.Add(e);
+                    {
+                        var mastersOfK = masters.GetValueOrDefault(chain[k].ModKey) ?? new HashSet<string>();
+                        for (int q = 0; q < k; q++)
+                            if (mastersOfK.Contains(chain[q].ModKey.FileName.String.ToLowerInvariant())) de.UnionWith(lists[q].Select(RefKey));
+                        de.ExceptWith(mine);
+                    }
+                    MergeHeader(header, copies[k], re.Count > 0);
+                    if (de.Count > 0 || re.Count > 0)
+                    {
+                        var gone = known.Where(x => de.Contains(x) || re.Contains(x)).ToHashSet();
+                        outList.RemoveAll(e => gone.Contains(RefKey(e)));
+                        known.UnionWith(de);
+                        known.ExceptWith(re);
+                    }
+                    var added = lists[k].Where(e => !known.Contains(RefKey(e))).ToList();
+                    if (added.Count > 0)
+                    {
+                        outList.AddRange(added);
+                        known.UnionWith(added.Select(RefKey));
+                        outList = outList.OrderBy(LevelOf).ToList(); // stable: equal levels keep their order
+                    }
                 }
-                var winner = Count(lists[^1]!);
-                var mine = new Dictionary<string, int>();
-                foreach (var e in outList) { var key = EntryKey(e); mine[key] = mine.GetValueOrDefault(key) + 1; }
-                if (mine.OrderBy(kv => kv.Key).SequenceEqual(winner.OrderBy(kv => kv.Key))) { skipped++; continue; }
-                if (outList.Count > 255) { tooMany++; continue; } // the entry count is stored in one byte
+                var winnerHeader = HeaderOf(copies[^1]);
+                var headerDiff = header.Keys.Where(f => Canon(header[f]) != Canon(winnerHeader[f])).ToList();
+                if (headerDiff.Count == 0 && SameEntries(outList, lists[^1])) { skipped++; continue; }
+                if (outList.Count > 255) // the entry count is stored in one byte
+                {
+                    tooMany++;
+                    over255.Add(new JsonObject { ["formkey"] = r.FormKey.ToString(), ["editor_id"] = copies[^1].EditorID, ["entries"] = outList.Count });
+                    continue;
+                }
                 var copy = copies[^1];
-                var entries = EntriesOf(copy)!;
+                ApplyHeader(copy, header);
+                var entries = EntriesOf(copy) ?? NewEntries(copy);
                 entries.Clear();
                 foreach (var e in outList) entries.Add(e);
                 var existing = mod.EnumerateMajorRecords().FirstOrDefault(x => x.FormKey == copy.FormKey);
@@ -746,50 +888,93 @@ internal static class Program
                 {
                     var o = Brief(copy);
                     o["sources"] = new JsonArray(chain.Select(c => (JsonNode)c.ModKey.FileName.String).ToArray());
-                    o["entries"] = new JsonObject { ["origin"] = lists[0]!.Count, ["winner"] = lists[^1]!.Count, ["merged"] = outList.Count };
+                    o["entries"] = new JsonObject { ["origin"] = lists[0].Count, ["winner"] = lists[^1].Count, ["merged"] = outList.Count };
+                    o["header_changed"] = new JsonArray(headerDiff.Select(x => (JsonNode)x).ToArray());
                     o["refs"] = new JsonArray(outList.Select(e => (JsonNode)RefOf(e).ToString()).ToArray());
-                    o["levels"] = new JsonArray(outList.Select(e =>
-                    {
-                        var data = e.GetType().GetProperty("Data")?.GetValue(e) ?? e;
-                        return (JsonNode?)JsonValue.Create(System.Convert.ToInt32(data.GetType().GetProperty("Level")?.GetValue(data) ?? 0));
-                    }).ToArray());
+                    o["levels"] = new JsonArray(outList.Select(e => (JsonNode)JsonValue.Create(LevelOf(e))).ToArray());
                     results.Add(o);
                 }
             }
         if (merged > 0) Write(mod, target, mods);
+        // contested = merged + already_consistent + skipped_over_255_entries
         return new JsonObject { ["ok"] = true, ["target"] = merged > 0 ? target : null, ["contested"] = contested, ["merged"] = merged,
-            ["already_consistent"] = skipped, ["skipped_over_255_entries"] = tooMany, ["results"] = results };
+            ["already_consistent"] = skipped, ["skipped_over_255_entries"] = tooMany, ["over_255"] = over255, ["results"] = results };
     }
 
-    private static FormKey RefOf(object entry)
+    private static Dictionary<string, object?> HeaderOf(object rec)
     {
-        var data = entry.GetType().GetProperty("Data")?.GetValue(entry) ?? entry;
-        return data.GetType().GetProperty("Reference")?.GetValue(data) is IFormLinkGetter l ? l.FormKey : FormKey.Null;
+        var h = new Dictionary<string, object?>();
+        foreach (var f in HeaderFields.Append("Flags"))
+            if (rec.GetType().GetProperty(f) is PropertyInfo p) h[f] = p.GetValue(rec);
+        return h;
+    }
+
+    // Relev: every header field and the flags as this plugin has them. Otherwise: the fields it sets, flags OR'd.
+    private static void MergeHeader(Dictionary<string, object?> header, object rec, bool relev)
+    {
+        foreach (var (f, v) in HeaderOf(rec))
+        {
+            if (f == "Flags" && !relev && v != null && header[f] != null)
+                header[f] = Enum.ToObject(v.GetType(), System.Convert.ToInt64(header[f]) | System.Convert.ToInt64(v));
+            // Wrye Bash copies a field unless it is None; a list field (filter keyword chances) is never None there,
+            // an absent one is an empty list, so it is always copied.
+            else if (relev || f == "FilterKeywordChances" || !(v == null || v is IFormLinkGetter { IsNull: true }))
+                header[f] = v;
+        }
+    }
+
+    private static void ApplyHeader(object rec, Dictionary<string, object?> header)
+    {
+        foreach (var (f, v) in header)
+        {
+            var p = rec.GetType().GetProperty(f)!;
+            if (p.CanWrite) p.SetValue(rec, v);
+            else if (p.GetValue(rec) is { } cur) // a get-only link object
+            {
+                if (v is IFormLinkGetter { IsNull: false } l) cur.GetType().GetMethod("SetTo", new[] { typeof(FormKey) })?.Invoke(cur, new object[] { l.FormKey });
+                else cur.GetType().GetMethod("SetToNull", Type.EmptyTypes)?.Invoke(cur, null);
+            }
+        }
+    }
+
+    // Comparable text of a header value; an empty list means the same as an absent one.
+    private static string Canon(object? v) => v is System.Collections.ICollection { Count: 0 } ? "null" : ToJson(v)?.ToJsonString() ?? "null";
+
+    private static System.Collections.IList NewEntries(object rec)
+    {
+        var p = rec.GetType().GetProperty("Entries")!;
+        var t = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+        var impl = t.IsInterface ? typeof(Noggog.ExtendedList<>).MakeGenericType(t.GetGenericArguments()[0]) : t;
+        var list = (System.Collections.IList)System.Activator.CreateInstance(impl)!;
+        p.SetValue(rec, list);
+        return list;
+    }
+
+    private static object EntryData(object entry) => entry.GetType().GetProperty("Data")?.GetValue(entry) ?? entry;
+
+    private static FormKey RefOf(object entry) =>
+        EntryData(entry).GetType().GetProperty("Reference")?.GetValue(EntryData(entry)) is IFormLinkGetter l ? l.FormKey : FormKey.Null;
+
+    // FormKey text with the plugin name lower-cased: plugins write master names in any letter case.
+    private static string RefKey(object entry) => RefOf(entry).ToString().ToLowerInvariant();
+
+    private static int LevelOf(object entry)
+    {
+        var d = EntryData(entry);
+        return System.Convert.ToInt32(d.GetType().GetProperty("Level")?.GetValue(d) ?? 0);
     }
 
     private static System.Collections.IList? EntriesOf(object rec) =>
         rec.GetType().GetProperty("Entries")?.GetValue(rec) as System.Collections.IList;
 
-    private static Dictionary<string, int> Count(System.Collections.IList list)
-    {
-        var d = new Dictionary<string, int>();
-        foreach (var e in list) { var k = EntryKey(e!); d[k] = d.GetValueOrDefault(k) + 1; }
-        return d;
-    }
-
-    // An entry's identity: every public scalar or link value of its Data block (Level, Reference, Count, ...).
+    // An entry's meaning: reference, level, count, chance none. Padding bytes and master-name case are not part of it.
     private static string EntryKey(object entry)
     {
-        var data = entry.GetType().GetProperty("Data")?.GetValue(entry) ?? entry;
-        var parts = new List<string>();
-        foreach (var p in data.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(p => p.Name))
-        {
-            if (p.GetIndexParameters().Length > 0) continue;
-            object? v;
-            try { v = p.GetValue(data); } catch (Exception) { continue; }
-            if (v is IFormLinkGetter l) parts.Add($"{p.Name}={l.FormKey}");
-            else if (v == null || v is string || v.GetType().IsPrimitive || v.GetType().IsEnum || v is decimal) parts.Add($"{p.Name}={v}");
-        }
-        return string.Join(";", parts);
+        var d = EntryData(entry);
+        string F(string n) => d.GetType().GetProperty(n)?.GetValue(d)?.ToString() ?? "";
+        return $"{RefKey(entry)}|{F("Level")}|{F("Count")}|{F("ChanceNone")}";
     }
+
+    private static bool SameEntries(List<object> a, List<object> b) =>
+        a.Count == b.Count && a.Select(EntryKey).OrderBy(x => x, StringComparer.Ordinal).SequenceEqual(b.Select(EntryKey).OrderBy(x => x, StringComparer.Ordinal));
 }

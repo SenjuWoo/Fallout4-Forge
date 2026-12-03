@@ -40,15 +40,9 @@ def _package(manifest: dict | None) -> tuple[str, str]:
 
 
 def _guard(out: Path) -> None:
-    try:
-        from .game import find_game
-        g = find_game()[0].resolve()
-        o = out.resolve()
-        if o == g or g in o.parents:
-            raise ForgeError("refusing to write into the game folder (read-only input)", "choose a project folder")
-    except ForgeError as e:
-        if "refusing" in str(e):
-            raise
+    """Spriggit output never lands in the game folder or Vortex staging (guards.py)."""
+    from .guards import detect_game_root, guard_write_target
+    guard_write_target(out, detect_game_root())
 
 
 def export(plugin_path: Path, out: Path | None = None, project: str | None = None) -> dict:

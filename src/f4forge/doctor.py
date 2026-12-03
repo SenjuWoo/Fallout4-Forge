@@ -104,11 +104,15 @@ def tools(game_root: Path | None = None) -> dict:
 
 
 def worker() -> dict:
-    exe = home_dir() / "worker" / "F4Forge.Records" / ("F4Forge.Records.exe" if sys.platform == "win32" else "F4Forge.Records")
-    dotnet = shutil.which("dotnet")
-    if exe.is_file():
-        return _section("ok", path=str(exe), dotnet=bool(dotnet))
+    from . import records
+    st = records.status()
+    exe, dotnet = st["path"], st["dotnet"]
     fix = "f4forge worker build" if dotnet else "install the .NET SDK, then: f4forge worker build"
+    if st["built"] and st["stale"]:
+        return _section("degraded", [{"problem": "records worker is older than its source (built before the last update)",
+                                      "fix": fix}], path=str(exe), dotnet=bool(dotnet), stale=True)
+    if st["built"]:
+        return _section("ok", path=str(exe), dotnet=bool(dotnet), stale=st["stale"])
     return _section("degraded", [{"problem": "records worker not built (records find/show/override/new unavailable)",
                                   "fix": fix}], path=str(exe), dotnet=bool(dotnet))
 

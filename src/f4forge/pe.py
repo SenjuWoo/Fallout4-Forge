@@ -7,15 +7,21 @@ RT_VERSION = 16, VS_FIXEDFILEINFO signature 0xFEEF04BD.
 """
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
+
+from .util import ForgeError
 
 RT_VERSION = 16
 FIXED_SIG = b"\xbd\x04\xef\xfe"
 
 
-class PEError(ValueError):
-    pass
+class PEError(ForgeError):
+    """A file that is not a readable PE: a named failure (exit 2), never a forge bug."""
+
+    def __init__(self, message: str, fix: str = "pass a Windows DLL or EXE; if it is one, it is truncated or damaged"):
+        super().__init__(message, fix)
 
 
 class PE:
@@ -23,7 +29,11 @@ class PE:
         self.path = Path(path)
         self.f = open(self.path, "rb")
         try:
+            self.size = os.fstat(self.f.fileno()).st_size
             self._parse()
+        except struct.error as e:
+            self.f.close()
+            raise PEError(f"{self.path.name}: PE headers unreadable ({e})")
         except Exception:
             self.f.close()
             raise
@@ -41,16 +51,18 @@ class PE:
         self.f.seek(off)
         b = self.f.read(n)
         if len(b) != n:
-            raise PEError("truncated PE")
+            raise PEError(f"{self.path.name}: truncated PE ({n} bytes wanted at offset {off}, the file has {self.size})")
         return b
 
     def _parse(self):
+        if self.size < 64:
+            raise PEError(f"{self.path.name}: not a PE file ({self.size} bytes, shorter than a DOS header)")
         head = self._read(0, 64)
         if head[:2] != b"MZ":
-            raise PEError("not a PE file (no MZ)")
+            raise PEError(f"{self.path.name}: not a PE file (no MZ)")
         lfanew = struct.unpack_from("<I", head, 0x3C)[0]
         if self._read(lfanew, 4) != b"PE\0\0":
-            raise PEError("not a PE file (no PE signature)")
+            raise PEError(f"{self.path.name}: not a PE file (no PE signature)")
         coff = self._read(lfanew + 4, 20)
         self.machine, nsec = struct.unpack_from("<HH", coff, 0)
         opt_size = struct.unpack_from("<H", coff, 16)[0]
@@ -62,7 +74,7 @@ class PE:
         elif magic == 0x20B:
             nd_off, dd_off = 108, 112
         else:
-            raise PEError(f"unknown optional header magic {magic:#x}")
+            raise PEError(f"{self.path.name}: unknown optional header magic {magic:#x}")
         self.pe32plus = magic == 0x20B
         ndirs = struct.unpack_from("<I", opt, nd_off)[0]
         self.dirs = [struct.unpack_from("<II", opt, dd_off + 8 * i) for i in range(min(ndirs, 16))
@@ -74,10 +86,13 @@ class PE:
             self.sections.append((name.rstrip(b"\0").decode("ascii", "replace"), vsize, va, rsize, rptr))
 
     def rva_to_off(self, rva: int) -> int:
-        for _, vsize, va, rsize, rptr in self.sections:
+        for name, vsize, va, rsize, rptr in self.sections:
             if va <= rva < va + max(vsize, rsize):
+                if rva - va >= rsize:
+                    # The virtual tail past the raw data is zero-filled memory with no bytes in the file.
+                    raise PEError(f"{self.path.name}: RVA {rva:#x} lies in the uninitialised tail of section {name}")
                 return rptr + rva - va
-        raise PEError(f"RVA {rva:#x} is outside every section")
+        raise PEError(f"{self.path.name}: RVA {rva:#x} is outside every section")
 
     def resource(self, rtype: int) -> bytes | None:
         """Raw bytes of the first resource of a type (first name, first language)."""
@@ -122,7 +137,8 @@ def exports(path: Path) -> dict:
                 table = pe._read(pe.rva_to_off(names_rva), 4 * n_names)
                 for i in range(n_names):
                     off = pe.rva_to_off(struct.unpack_from("<I", table, 4 * i)[0])
-                    raw = pe._read(off, 256)
+                    # A name may end close to the end of the file: read at most what is left.
+                    raw = pe._read(off, max(1, min(256, pe.size - off)))
                     names.append(raw.split(b"\0", 1)[0].decode("ascii", "replace"))
         return {"machine": {0x8664: "x64", 0x14C: "x86"}.get(pe.machine, hex(pe.machine)), "pe32plus": pe.pe32plus,
                 "exports": names}

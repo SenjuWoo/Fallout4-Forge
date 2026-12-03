@@ -7,6 +7,7 @@ Archives other than zip are unpacked into a temporary folder (never next to the 
 """
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import zipfile
@@ -255,6 +256,31 @@ def inspect_folder(root: Path, game_root: Path | None, source_kind: str = "folde
     return out
 
 
+MAX_UNPACKED = 64 << 30  # total uncompressed size of a zip mod; far above any real mod, far below a zip bomb
+
+
+def _drop_escapes(root: Path) -> list[str]:
+    """Remove every link in an unpacked tree that points outside it (7-Zip and bsdtar can restore symlinks and
+    junctions); the walk never follows one. Returns the removed entries, root-relative."""
+    from .tools import _inside
+    removed = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in list(dirnames) + filenames:
+            p = Path(dirpath) / name
+            if not _inside(root, p):
+                try:
+                    if p.is_symlink() or os.path.isfile(p):
+                        p.unlink()
+                    else:
+                        os.rmdir(p)  # a junction: removes the link, never its target
+                except OSError:
+                    continue
+                removed.append(p.relative_to(root).as_posix())
+                if name in dirnames:
+                    dirnames.remove(name)
+    return sorted(removed)
+
+
 def _unpack(archive: Path, dest: Path) -> str:
     from .tools import bsdtar, seven_zip
     from .util import run
@@ -282,15 +308,24 @@ def inspect(target: str, game_root: Path | None) -> dict:
             if p.suffix.lower() == ".zip":
                 try:
                     with zipfile.ZipFile(p) as zf:
+                        total = sum(i.file_size for i in zf.infolist())
+                        if total > MAX_UNPACKED:
+                            raise ForgeError(f"{p.name} unpacks to {total} bytes, more than the {MAX_UNPACKED} the forge "
+                                             "unpacks for an inspection", "unpack it yourself and run f4forge mod inspect <folder>")
                         zf.extractall(tmp)
                 except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as e:
                     raise ForgeError(f"cannot unpack {p.name}: {e}", "check the archive (damaged, encrypted or an "
                                      "unsupported compression); 7-Zip may open what zipfile cannot")
-                how = "zipfile"
+                how, dropped = "zipfile", []
             else:
                 how = _unpack(p, tmp)
+                dropped = _drop_escapes(tmp)
             out = inspect_folder(tmp, game_root, source_kind=p.suffix.lower().lstrip("."))
             out["source"], out["unpacked_with"] = str(p), how
+            if dropped:
+                out["issues"].append({"code": "ARCHIVE-LINK", "message": f"{len(dropped)} link(s) pointing outside the "
+                                      f"archive were removed before inspection: {', '.join(dropped[:5])}",
+                                      "fix": "do not install this archive as is"})
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     elif p.is_file():

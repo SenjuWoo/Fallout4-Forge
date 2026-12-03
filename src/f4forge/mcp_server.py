@@ -7,8 +7,9 @@ process and returns its JSON; exit 0/1 are results (1 = findings), 2 and up are 
 
 Protocol: newline-delimited JSON-RPC 2.0 on stdin/stdout, logs on stderr. Versions 2024-11-05 through
 2025-11-25 use the initialize handshake (the server answers with the client's version when it knows it, else its
-newest); 2026-07-28 is stateless (server/discover, a protocol version in each request's _meta, resultType on
-results, error -32022 for an unknown version). Writes keep the CLI's own gates: commands that write the game or a
+newest); 2026-07-28 is stateless (server/discover, a protocol version in each request's _meta, resultType and the
+server's identity in each result's _meta, ttlMs/cacheScope on the cacheable tool list, error -32022 for an unknown
+version). A tool result carries the command's JSON twice: as text, and parsed as structuredContent. Writes keep the CLI's own gates: commands that write the game or a
 mod manager folder stay dry runs unless the tool call passes approve=true, and forge-home writers stop in a
 redirected process (redirect.py).
 """
@@ -201,8 +202,9 @@ class Server:
         if stateless_v is not None and stateless_v not in SUPPORTED:
             return err(-32022, "Unsupported protocol version", {"supported": list(SUPPORTED), "requested": stateless_v})
         stateless = stateless_v in STATELESS_VERSIONS
-        complete = {"resultType": "complete"} if stateless else {}
         info = {"name": "fallout4-forge", "title": "Fallout 4 Forge", "version": __version__}
+        # 2026-07-28: every result says it is complete and names the server (there is no initialize to do it once).
+        complete = {"resultType": "complete", "_meta": {"io.modelcontextprotocol/serverInfo": info}} if stateless else {}
         if method == "initialize":
             req = params.get("protocolVersion")
             v = req if req in LEGACY_VERSIONS else LEGACY_VERSIONS[0]
@@ -218,7 +220,8 @@ class Server:
         if method == "ping":
             return ok({**complete})
         if method == "tools/list":
-            return ok({**complete, "tools": self.tool_list()})
+            cache = {"ttlMs": 3600000, "cacheScope": "private"} if stateless else {}
+            return ok({**complete, "tools": self.tool_list(), **cache})
         if method == "tools/call":
             name = params.get("name", "")
             args = params.get("arguments") or {}
@@ -239,8 +242,13 @@ class Server:
             except (KeyError, ValueError) as e:
                 return ok({**complete, "content": [{"type": "text", "text": json.dumps({"error": str(e)})}], "isError": True})
             code, text = run_cli(argv)
-            return ok({**complete, "content": [{"type": "text", "text": text}], "isError": code >= 2,
-                       "_meta": {"f4forge/exit": code, "f4forge/argv": argv}})
+            result = {**complete, "content": [{"type": "text", "text": text}], "isError": code >= 2,
+                      "_meta": {**complete.get("_meta", {}), "f4forge/exit": code, "f4forge/argv": argv}}
+            try:
+                result["structuredContent"] = json.loads(text)
+            except ValueError:
+                pass
+            return ok(result)
         return err(-32601, f"Method not found: {method}")
 
 

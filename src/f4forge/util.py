@@ -1,10 +1,8 @@
 """Small shared helpers: errors, JSON output, files, hashes, external processes."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -51,6 +49,7 @@ def save_json(path: Path, value) -> None:
 
 
 def sha256_file(path: Path) -> str:
+    import hashlib
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -110,6 +109,7 @@ def ci_path(root: Path, relpath: str) -> Path | None:
 def run(argv: list[str], timeout: int = 120, cwd: Path | None = None, input_text: str | None = None,
         env: dict | None = None) -> dict:
     """Run a program from an argv list (never a shell string). Output is captured."""
+    import subprocess  # imported here: most commands never start a process, and it costs startup time
     try:
         cp = subprocess.run([str(a) for a in argv], capture_output=True, text=True, errors="replace", encoding="utf-8",
                             timeout=timeout, cwd=str(cwd) if cwd else None, input=input_text,

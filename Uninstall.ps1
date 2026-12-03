@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
   [switch]$RemoveHome,
-  [switch]$KeepSkill
+  [switch]$KeepSkill,
+  [switch]$Force
 )
 # Removes the launcher, the user PATH entry and the skill copies. The checkout, its .venv and the tools folder stay.
 $ErrorActionPreference = 'Stop'
@@ -10,11 +11,56 @@ $forgeHome = $env:F4FORGE_HOME
 if (-not $forgeHome) { $forgeHome = Join-Path $env:LOCALAPPDATA 'Fallout4Forge' }
 $binDir = Join-Path $forgeHome 'bin'
 
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if ($userPath) {
-  $parts = @($userPath -split ';' | Where-Object { $_ -and ($_ -ne $binDir) })
-  [Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User')
+# The user PATH is edited in the registry as stored: %VAR% entries stay unexpanded and the value keeps its kind
+# (REG_EXPAND_SZ stays REG_EXPAND_SZ). It is written only when an entry is really added or removed ($true then).
+function Update-UserPath {
+  param([string]$Add, [string]$Remove, [string]$SubKey = 'Environment')
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($SubKey)
+  try {
+    $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+    $raw = ''
+    if ($key.GetValueNames() -contains 'Path') {
+      $kind = $key.GetValueKind('Path')
+      $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    }
+    $parts = @($raw -split ';' | Where-Object { $_ })
+    $new = $parts
+    if ($Add -and ($parts -notcontains $Add)) { $new = @($parts + $Add) }
+    if ($Remove) { $new = @($parts | Where-Object { $_ -ne $Remove }) }
+    if ($new.Count -eq $parts.Count) { return $false }
+    $key.SetValue('Path', ($new -join ';'), $kind)
+  } finally {
+    $key.Close()
+  }
+  if ($SubKey -eq 'Environment') {
+    # Tell running programs the environment changed, as SetEnvironmentVariable does: setting and removing a
+    # throwaway user variable through it broadcasts WM_SETTINGCHANGE.
+    [Environment]::SetEnvironmentVariable('F4FORGE_PATH_REFRESH', '1', 'User')
+    [Environment]::SetEnvironmentVariable('F4FORGE_PATH_REFRESH', $null, 'User')
+  }
+  return $true
 }
+
+# Deploy and CKPE receipts that still list files in the game: deleting them orphans those files and their backups.
+function Get-LiveReceipts([string]$HomeDir) {
+  $found = @()
+  $deploy = Join-Path $HomeDir 'deploy'
+  if (Test-Path $deploy) { $found += @(Get-ChildItem -Path $deploy -Filter '*.json' -File | ForEach-Object { $_.FullName }) }
+  $ckpe = Join-Path $HomeDir 'ckpe-receipt.json'
+  if (Test-Path $ckpe) { $found += $ckpe }
+  return $found
+}
+
+# Checked before anything is removed, so a stop here leaves the install as it was.
+if ($RemoveHome -and -not $Force) {
+  $live = @(Get-LiveReceipts $forgeHome)
+  if ($live.Count -gt 0) {
+    Write-Host ("-RemoveHome stopped: these receipts still own files in the game: {0}. Run f4forge undeploy --approve and f4forge ck ckpe-uninstall --approve first, or add -Force to delete them anyway." -f ($live -join ', '))
+    exit 1
+  }
+}
+
+Update-UserPath -Remove $binDir | Out-Null
 if (Test-Path $binDir) { Remove-Item -Recurse -Force $binDir }
 Write-Host 'launcher and PATH entry removed'
 

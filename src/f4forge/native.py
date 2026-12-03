@@ -16,6 +16,7 @@ from .util import ForgeError, run
 
 REQUIRED_EXPORTS = ["F4SEPlugin_Version", "F4SEPlugin_Load"]
 OPTIONAL_EXPORTS = ["F4SEPlugin_Preload", "F4SEPlugin_Query"]
+ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 LICENSE_NOTE = ("CommonLibF4 is GPL-3.0 with a modding exception: if you distribute the DLL, publish its source "
                 "(this project folder) under a compatible licence.")
 RUNTIME_NOTE = ("The DLL declares its runtime compatibility in F4SEPlugin_Version (CommonLibF4's plugin rule writes it). "
@@ -83,7 +84,7 @@ def build(folder: Path, mode: str = "releasedbg", timeout: int = 3600) -> dict:
     log = []
     for argv in ([str(xmake), "f", "-y", "-m", mode, "-p", "windows", "-a", "x64"], [str(xmake), "-y"]):
         r = run(argv, timeout=timeout, cwd=folder, env={"XMAKE_ROOT": "y"})
-        tail = re.sub(chr(27) + r"[[0-9;]*m", "", (r.get("stdout") or "") + (r.get("stderr") or ""))[-1500:]
+        tail = ANSI_COLOR.sub("", (r.get("stdout") or "") + (r.get("stderr") or ""))[-1500:]
         log.append({"argv": argv[1:], "exit": r.get("exit"), "tail": tail})
         if not r["ok"]:
             raise ForgeError(f"xmake {' '.join(argv[1:])} failed: " + log[-1]["tail"][-700:], "read the xmake output")

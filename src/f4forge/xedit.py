@@ -5,8 +5,8 @@ one file (fact vortex.hardlink), so the forge never lets FO4Edit near either. A 
 target as a COPY and its masters as hardlinks (same volume) or copies; FO4Edit runs with -D:/-P: pointing there,
 its own backups go into the sandbox, and the result is copied out to the workspace. The source plugin's hash and
 every master's size and time are checked before and after. Switches were read from FO4Edit 4.1.5f itself
-(quickautoclean, autoload, autoexit, -D:, -P:, -R:, -B:); that build has no command-line script switch, so
-scripted record edits go through `f4forge records patch` instead (fact xedit.cli).
+(quickautoclean, autoload, autoexit, -D:, -P:, -R:, -B:). It also holds a `script` switch, but a -script run on a
+sandbox never exited on its own, so scripted record edits go through `f4forge records patch` (fact xedit.cli).
 """
 from __future__ import annotations
 
@@ -182,7 +182,7 @@ def clean(plugin: str, game_root: Path, out: Path | None = None, keep: bool = Fa
         return plan
     if dest is None:
         raise ForgeError("no output path", "pass --out <file> or set workspace_root (f4forge config --set workspace_root=...)")
-    from .guards import guard_write_target, norm
+    from .guards import copy_replace, guard_write_target, norm
     guard_write_target(dest, game_root)
     if norm(dest) == norm(src):
         raise ForgeError("--out is the source plugin itself", "write the cleaned copy somewhere else")
@@ -199,8 +199,7 @@ def clean(plugin: str, game_root: Path, out: Path | None = None, keep: bool = Fa
         if r.get("error"):
             result["error"] = r["error"]
         if parsed["finished"] and not problems:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(cleaned, dest)
+            copy_replace(cleaned, dest)  # an existing --out may be hard-linked: replace it, never write through it
             result["written"] = str(dest)
             result["sha256"] = sha256_file(dest)
         result["ok"] = parsed["finished"] and not problems

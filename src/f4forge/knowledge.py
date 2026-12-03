@@ -82,6 +82,9 @@ def topics() -> list[dict]:
 
 def topic(name: str) -> dict:
     stem = name[:-3] if name.endswith(".md") else name
+    # A topic is a bare name: no path separators, drive letters or dots-only names (no way out of KNOWLEDGE_DIR).
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.\-]*", stem):
+        raise ForgeError(f"'{name}' is not a knowledge topic name", "list topics with: f4forge knowledge")
     p = KNOWLEDGE_DIR / f"{stem}.md"
     if not p.is_file():
         known = [t["topic"] for t in topics()]
@@ -185,3 +188,34 @@ def payload_problems() -> list[str]:
         if len(ids) != len(set(ids)):
             problems.append("routes.json: duplicate route id")
     return problems
+
+
+TOPIC_MAX_BYTES = 3072
+
+
+def topic_problems() -> list[dict]:
+    """Rules every topic keeps: it exists for each name routes.json uses, stays under 3 KB, and every rule line
+    ('- ...') ends with a [fact:id] tag naming a fact that exists and is not `unverified`."""
+    idx = fact_index()
+    out = []
+    for name in sorted(set(topic_names_from_routes())):
+        rel = f"src/f4forge/knowledge/{name}.md"
+        p = KNOWLEDGE_DIR / f"{name}.md"
+        if not p.is_file():
+            out.append({"file": rel, "cause": "topic named in routes.json is not written"})
+            continue
+        if p.stat().st_size > TOPIC_MAX_BYTES:
+            out.append({"file": rel, "cause": f"{p.stat().st_size} bytes, over the {TOPIC_MAX_BYTES} byte budget"})
+        text = p.read_text(encoding="utf-8")
+        cited = re.findall(r"\[fact:([a-z0-9_.\-]+)\]", text)
+        if not cited:
+            out.append({"file": rel, "cause": "cites no fact"})
+        for c in sorted(set(cited)):
+            if c not in idx:
+                out.append({"file": rel, "cause": f"cites unknown fact {c}"})
+            elif idx[c]["tier"] == "unverified":
+                out.append({"file": rel, "cause": f"cites unverified fact {c}"})
+        for ln in text.splitlines():
+            if ln.startswith("- ") and not re.search(r"\[fact:[a-z0-9_.\-]+\]\s*$", ln):
+                out.append({"file": rel, "cause": f"rule without a fact tag: {ln[:60]}"})
+    return out

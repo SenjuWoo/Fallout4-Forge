@@ -21,6 +21,8 @@ import json
 import os
 import re
 import shutil
+import stat
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -102,23 +104,57 @@ def _request(url: str, headers: dict | None = None) -> urllib.request.Request:
     return urllib.request.Request(url, headers=h)
 
 
-def download(url: str, dest: Path, timeout: int = 600) -> int:
+MAX_DOWNLOAD = 4 << 30  # no pinned asset comes near this; a larger body is not the asset the lock names
+
+
+def _check_url(url: str) -> None:
+    """https only; plain http just for this machine (the offline tests serve assets from 127.0.0.1)."""
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    if u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1")):
+        return
+    raise ForgeError(f"refusing to download over {u.scheme or 'an unknown scheme'}: {url}",
+                     "use an https:// URL in tools.lock.json")
+
+
+def _rmtree(p: Path) -> None:
+    """rmtree that also removes read-only files (git pack files are read-only on Windows)."""
+    def fix(func, path, _exc):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(p, onexc=fix)
+    else:
+        shutil.rmtree(p, onerror=fix)
+
+
+def download(url: str, dest: Path, timeout: int = 600, max_bytes: int = MAX_DOWNLOAD) -> int:
     """Download to dest, resuming from dest.part. Returns bytes fetched this call."""
+    _check_url(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     have = part.stat().st_size if part.is_file() else 0
     headers = {"Range": f"bytes={have}-"} if have else {}
+    too_big = False
     try:
         with urllib.request.urlopen(_request(url, headers), timeout=timeout) as r:
             mode = "ab" if have and getattr(r, "status", 200) == 206 else "wb"
+            start = have if mode == "ab" else 0
+            length = r.headers.get("Content-Length") if getattr(r, "headers", None) else None
             got = 0
-            with open(part, mode) as f:
-                while True:
-                    chunk = r.read(1 << 20)
-                    if not chunk:
-                        break
-                    f.write(chunk)
-                    got += len(chunk)
+            if length and length.isdigit() and start + int(length) > max_bytes:
+                too_big = True
+            else:
+                with open(part, mode) as f:
+                    while True:
+                        chunk = r.read(1 << 20)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        got += len(chunk)
+                        if start + got > max_bytes:
+                            too_big = True
+                            break
     except urllib.error.HTTPError as e:
         if e.code == 416 and have:  # already complete
             got = 0
@@ -126,6 +162,10 @@ def download(url: str, dest: Path, timeout: int = 600) -> int:
             raise ForgeError(f"download failed ({e.code}): {url}", "check the URL in tools.lock.json, or retry")
     except (urllib.error.URLError, OSError) as e:
         raise ForgeError(f"download failed: {url}: {e}", "check the network and retry; the partial file is kept")
+    if too_big:
+        part.unlink(missing_ok=True)
+        raise ForgeError(f"download larger than {max_bytes} bytes, stopped: {url}",
+                         "check the URL in tools.lock.json points at the pinned asset")
     os.replace(part, dest)
     return got
 
@@ -351,7 +391,10 @@ def status(lock: dict | None = None, root: Path | None = None, game_root: Path |
         except ForgeError:
             game_root = None
     rec = receipt(root) if root else {"tools": {}}
-    rows = [status_one(t, root, rec, game_root) for t in lock["tools"]]
+    # Each probe waits on a hash or a child process (git, a tool's --version); run them side by side, keep order.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        rows = list(pool.map(lambda t: status_one(t, root, rec, game_root), lock["tools"]))
     good = ("ok", "pinned")
     required_bad = [r["id"] for r in rows if not r["optional"] and r["status"] not in good]
     return {"tools_root": str(root) if root else None, "lock_updated": lock.get("updated"), "tools": rows,
@@ -422,10 +465,22 @@ def _install_release(t: dict, root: Path, cache: Path) -> dict:
         for src, dst in (t.get("copy_as") or {}).items():
             shutil.copy2(tmp / src, tmp / dst)
         target = root / t["folder"]
-        if target.exists():
-            shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(tmp), str(target))
+        # The old copy is moved aside, not deleted, until the new one is in place: a failed move puts it back.
+        old = None
+        if target.exists():
+            old = target.with_name(target.name + ".f4forge-old")
+            if old.exists():
+                _rmtree(old)
+            os.replace(target, old)
+        try:
+            shutil.move(str(tmp), str(target))
+        except BaseException:
+            if old is not None and not target.exists():
+                os.replace(old, target)
+            raise
+        if old is not None:
+            _rmtree(old)
     finally:
         if tmp.exists():
             shutil.rmtree(tmp, ignore_errors=True)
@@ -435,19 +490,32 @@ def _install_release(t: dict, root: Path, cache: Path) -> dict:
 def _install_clone(t: dict, root: Path) -> dict:
     target = root / t["folder"]
     url = t.get("url") or f"https://github.com/{t['repo']}.git"
-    if not target.exists():
-        r = run(["git", "clone", "--no-checkout", url, str(target)], timeout=1800)
-        if not r["ok"]:
-            raise ForgeError(f"{t['id']}: git clone failed: {(r.get('stderr') or r.get('error') or '')[-300:]}", "check the network")
-    for argv in (["git", "-C", str(target), "fetch", "--depth", "1", "origin", t["commit"]],
-                 ["git", "-C", str(target), "-c", "advice.detachedHead=false", "checkout", "--force", t["commit"]]):
-        r = run(argv, timeout=1800)
-        if not r["ok"] and argv[3] != "fetch":
-            raise ForgeError(f"{t['id']}: {' '.join(argv[3:5])} failed: {(r.get('stderr') or '')[-300:]}", "check the pin")
-    if t.get("submodules"):
-        r = run(["git", "-C", str(target), "submodule", "update", "--init", "--recursive"], timeout=3600)
-        if not r["ok"]:
-            raise ForgeError(f"{t['id']}: submodule update failed: {(r.get('stderr') or '')[-300:]}", "retry")
+    if target.exists() and not (target / ".git").exists():
+        # Owned (sync checked) but no longer a checkout: `git -C` would act on whatever repository encloses it.
+        _rmtree(target)
+    created = not target.exists()
+    try:
+        if created:
+            r = run(["git", "clone", "--no-checkout", url, str(target)], timeout=1800)
+            if not r["ok"]:
+                raise ForgeError(f"{t['id']}: git clone failed: {(r.get('stderr') or r.get('error') or '')[-300:]}", "check the network")
+        for verb, argv in (("fetch", ["git", "-C", str(target), "fetch", "--depth", "1", "origin", t["commit"]]),
+                           ("checkout", ["git", "-C", str(target), "-c", "advice.detachedHead=false", "checkout", "--force",
+                                         t["commit"]])):
+            r = run(argv, timeout=1800)
+            if not r["ok"] and verb != "fetch":  # a shallow fetch of one commit may be refused; checkout decides
+                raise ForgeError(f"{t['id']}: git {verb} {t['commit'][:12]} failed: {(r.get('stderr') or r.get('error') or '')[-300:]}",
+                                 "check the commit pin in tools.lock.json")
+        if t.get("submodules"):
+            r = run(["git", "-C", str(target), "submodule", "update", "--init", "--recursive"], timeout=3600)
+            if not r["ok"]:
+                raise ForgeError(f"{t['id']}: submodule update failed: {(r.get('stderr') or '')[-300:]}", "retry")
+    except BaseException:
+        # A folder this call created is not left behind unowned (the receipt is written only on success), also
+        # when the clone is interrupted.
+        if created and target.exists():
+            _rmtree(target)
+        raise
     return {"fetched_bytes": None}
 
 
@@ -475,14 +543,20 @@ def sync(lock: dict | None = None, root: Path | None = None, only: list[str] | N
             errors.append({"id": t["id"], "error": f"{t['folder']} exists and the receipt does not own it",
                            "fix": "move that folder away; the forge never touches folders it did not create"})
             continue
-        actions.append({"id": t["id"], "action": "install", "kind": t["kind"], "folder": str(root / t["folder"])})
+        act = {"id": t["id"], "action": "install", "kind": t["kind"], "folder": str(root / t["folder"])}
+        prev = _superseded(t, lock, rec, root)
+        if prev:
+            act["supersedes"] = prev
+        actions.append(act)
     if not approve:
         return {"dry_run": True, "tools_root": str(root), "actions": actions, "errors": errors,
+                "would_remove": [{"id": a["id"], "folder": a["supersedes"]} for a in actions if a.get("supersedes")],
                 "hint": "rerun with --approve to download and install"}
     require_writable("tools sync --approve")
     root.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     downloads = 0
+    removed = []
     for a in actions:
         if a["action"] != "install":
             continue
@@ -500,11 +574,38 @@ def sync(lock: dict | None = None, root: Path | None = None, only: list[str] | N
                                  "installed": _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")}
         save_json(root / RECEIPT_NAME, rec)
         done.append(t["id"])
+        # The pin moved to a new folder: the old receipt-owned folder goes once the new one verifies.
+        if a.get("supersedes") and status_one(t, root, rec, None)["status"] == "ok":
+            try:
+                _rmtree(root / a["supersedes"])
+                removed.append({"id": t["id"], "folder": a["supersedes"]})
+            except OSError as e:
+                errors.append({"id": t["id"], "error": f"could not remove the superseded folder {a['supersedes']}: {e}",
+                               "fix": "close programs using it, then delete it by hand"})
     st = status(lock, root)
     write_tools_md(root, st)
     return {"dry_run": False, "tools_root": str(root), "installed": done, "downloads": downloads,
-            "actions": actions, "errors": errors, "required_ok": st["required_ok"],
+            "actions": actions, "errors": errors, "removed": removed, "required_ok": st["required_ok"],
             "required_not_ok": st["required_not_ok"]}
+
+
+def _superseded(t: dict, lock: dict, rec: dict, root: Path) -> str | None:
+    """The folder the receipt owns for this tool id when the lock now names another one (a moved pin), if it is
+    safe to remove: a plain child of the tools root that no other lock entry or receipt entry names."""
+    prev = (rec["tools"].get(t["id"]) or {}).get("folder")
+    if not prev or not isinstance(prev, str) or prev.lower() == t["folder"].lower():
+        return None
+    from .guards import unsafe_name
+    if Path(prev).name != prev or prev in (".", "..") or unsafe_name(prev):
+        return None
+    if any((x.get("folder") or "").lower() == prev.lower() for x in lock["tools"]):
+        return None
+    if any(k != t["id"] and (v.get("folder") or "").lower() == prev.lower() for k, v in rec["tools"].items()):
+        return None
+    p = root / prev
+    if not p.is_dir() or p.is_symlink() or p.resolve().parent != root.resolve():
+        return None
+    return prev
 
 
 def write_tools_md(root: Path, st: dict) -> Path:
@@ -581,3 +682,28 @@ def git_head(repo: str, ref: str) -> str | None:
     m = re.search(r"^([0-9a-f]{40})", r.get("stdout") or "", re.M)
     return m.group(1) if m else None
 
+
+def lock_problems(lock: dict | None = None) -> list[str]:
+    """Shape of tools.lock.json: unique ids and folders, known kinds, a SHA-256 for every release asset and exe,
+    a licence for every download, a full commit for every clone."""
+    import re
+    lock = lock or load_lock()
+    out = []
+    ids = [t.get("id") for t in lock.get("tools", [])]
+    out += [f"duplicate id {i}" for i in sorted({i for i in ids if ids.count(i) > 1})]
+    folders = [t["folder"].lower() for t in lock["tools"] if t.get("folder")]
+    out += [f"duplicate folder {f}" for f in sorted({f for f in folders if folders.count(f) > 1})]
+    sha = re.compile(r"^[0-9a-f]{64}$")
+    for t in lock["tools"]:
+        tid = t.get("id")
+        if t.get("kind") not in KINDS:
+            out.append(f"{tid}: unknown kind {t.get('kind')!r}")
+        if t.get("kind") == "github_release":
+            out += [f"{tid}: asset {a.get('name')} has no SHA-256" for a in assets_of(t) if not sha.match(str(a.get("sha256")))]
+            if t.get("exe") and not sha.match(str(t.get("exe_sha256"))):
+                out.append(f"{tid}: exe has no SHA-256")
+            if not t.get("license"):
+                out.append(f"{tid}: no licence recorded")
+        if t.get("kind") == "git_clone" and not re.match(r"^[0-9a-f]{40}$", str(t.get("commit"))):
+            out.append(f"{tid}: commit is not a full SHA")
+    return out

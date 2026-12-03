@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import struct
 import time
 import zlib
@@ -56,6 +57,11 @@ class Archive:
             raise ForgeError(f"{self.path.name}: BA2 version {self.version} is not a Fallout 4 layout",
                              "versions 1, 7 and 8 are read (fact ba2.header)")
         self.entries: list[dict] = []
+        # The count is untrusted: a table that cannot fit in the file is rejected before anything is allocated.
+        min_rec = GNRL_REC.size if self.type == "GNRL" else DX10_REC.size
+        if self.count * min_rec > self.size - HEADER.size:
+            raise ForgeError(f"{self.path.name}: header claims {self.count} files, but a table that size does not fit in "
+                             f"{self.size} bytes", "the archive is damaged or not a Fallout 4 BA2")
         with open(self.path, "rb") as f:
             f.seek(HEADER.size)
             if self.type == "GNRL":
@@ -75,7 +81,11 @@ class Archive:
                     nh, ext, dh, unk, nchunks, chsize, height, width, mips, fmt, flags = DX10_REC.unpack(raw)
                     chunks = []
                     for _c in range(nchunks):
-                        off, packed, size, m0, m1, align = DX10_CHUNK.unpack(f.read(DX10_CHUNK.size))
+                        craw = f.read(DX10_CHUNK.size)
+                        if len(craw) != DX10_CHUNK.size:
+                            raise ForgeError(f"{self.path.name}: chunk table of texture {len(self.entries)} truncated",
+                                             "the archive is damaged")
+                        off, packed, size, m0, m1, align = DX10_CHUNK.unpack(craw)
                         chunks.append({"offset": off, "packed": packed, "size": size, "mip_first": m0, "mip_last": m1,
                                        "align": align})
                     self.entries.append({"name_hash": nh, "ext": ext.rstrip(b"\0").decode("ascii", "replace"),
@@ -107,14 +117,25 @@ class Archive:
             out["chunks"] = sum(len(e["chunks"]) for e in self.entries)
         return out
 
-    def _read(self, f, off: int, packed: int, size: int) -> bytes:
+    def _read(self, f, off: int, packed: int, size: int, name: str = "") -> bytes:
+        where = f"{self.path.name}: {name or 'entry'} at offset {off}"
+        n = packed or size
+        if off + n > self.size:
+            raise ForgeError(f"{where} needs {n} bytes, past the end of the archive ({self.size} bytes)",
+                             "the archive is truncated or damaged")
         f.seek(off)
+        raw = f.read(n)
         if packed:
-            data = zlib.decompress(f.read(packed))
+            # Bounded inflate: never more than one byte past the declared size, so a zlib bomb costs nothing.
+            try:
+                data = zlib.decompressobj().decompress(raw, size + 1)
+            except zlib.error as e:
+                raise ForgeError(f"{where} does not inflate ({e})", "the archive is damaged")
         else:
-            data = f.read(size)
+            data = raw
         if len(data) != size:
-            raise ForgeError(f"{self.path.name}: entry inflated to {len(data)} bytes, expected {size}", "the archive is damaged")
+            raise ForgeError(f"{where} inflated to {len(data) if len(data) <= size else 'more than ' + str(size)} bytes, "
+                             f"expected {size}", "the archive is damaged")
         return data
 
     def read(self, e: dict, f=None) -> bytes:
@@ -123,17 +144,12 @@ class Archive:
         f = f or open(self.path, "rb")
         try:
             if self.type == "GNRL":
-                return self._read(f, e["offset"], e["packed"], e["size"])
-            payload = b"".join(self._read(f, c["offset"], c["packed"], c["size"]) for c in e["chunks"])
+                return self._read(f, e["offset"], e["packed"], e["size"], e.get("name", ""))
+            payload = b"".join(self._read(f, c["offset"], c["packed"], c["size"], e.get("name", "")) for c in e["chunks"])
             return dds.build_header(e["width"], e["height"], e["mips"], e["format"], bool(e["flags"] & 1)) + payload
         finally:
             if own:
                 f.close()
-
-    def payload(self, e: dict, f=None) -> bytes:
-        """Raw payload: GNRL file bytes, or DX10 pixel data without a DDS header."""
-        data = self.read(e, f)
-        return data if self.type == "GNRL" else data[dds.header_size(data):]
 
     def find(self, name: str) -> dict | None:
         low = norm(name)
@@ -144,8 +160,17 @@ def norm(name: str) -> str:
     return name.replace("/", "\\").lower().lstrip("\\")
 
 
+# Names Windows maps to devices (with any extension), and parts it would silently change or misread.
+RESERVED_NAME = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.I)
+
+
 def _safe_target(out: Path, name: str) -> Path:
     parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".", "..")]
+    for p in parts:
+        # ':' would write an NTFS alternate data stream; a trailing dot or space is dropped by Windows.
+        if ":" in p or p[-1] in ". " or RESERVED_NAME.match(p):
+            raise ForgeError(f"entry name is not a safe Windows path: {name} (part '{p}')",
+                             "the archive is unsafe or damaged; the entry cannot be extracted on Windows")
     target = out.joinpath(*parts)
     if out.resolve() not in target.resolve().parents:
         raise ForgeError(f"entry escapes the output folder: {name}", "the archive is unsafe")
@@ -175,11 +200,21 @@ def list_entries(arc: Archive, pattern: str | None = None, limit: int | None = N
 
 def extract(arc: Archive, out: Path, pattern: str | None = None) -> dict:
     n, total = 0, 0
+    # Every target is checked before the first write: Windows folds case, so two names that differ only in case
+    # would overwrite each other.
+    plan, seen = [], {}
+    for e in arc.entries:
+        if pattern and not fnmatch.fnmatch(e["name"].lower(), pattern.lower()):
+            continue
+        target = _safe_target(out, e["name"])
+        key = str(target).casefold()
+        if key in seen:
+            raise ForgeError(f"{arc.path.name}: entries '{seen[key]}' and '{e['name']}' extract to the same file",
+                             "the archive is damaged; extract one of them with --filter")
+        seen[key] = e["name"]
+        plan.append((e, target))
     with open(arc.path, "rb") as f:
-        for e in arc.entries:
-            if pattern and not fnmatch.fnmatch(e["name"].lower(), pattern.lower()):
-                continue
-            target = _safe_target(out, e["name"])
+        for e, target in plan:
             target.parent.mkdir(parents=True, exist_ok=True)
             data = arc.read(e, f)
             target.write_bytes(data)
@@ -216,13 +251,18 @@ def rules() -> dict:
 
 
 def crc32_lower(text: str) -> int:
-    """BA2 hash: CRC-32 (reflected 0xEDB88320) with initial value 0 and no final XOR, over lowercase cp1252
+    """BA2 hash: CRC-32 (reflected 0xEDB88320) with initial value 0 and no final XOR, over the lowercase ASCII
     bytes (fact ba2.hashes). zlib.crc32 pre/post-inverts, so start it at 0xFFFFFFFF and invert the result."""
-    return zlib.crc32(text.lower().encode("cp1252", "replace"), 0xFFFFFFFF) ^ 0xFFFFFFFF
+    return zlib.crc32(text.lower().encode("ascii"), 0xFFFFFFFF) ^ 0xFFFFFFFF
 
 
 def name_hashes(name: str) -> tuple[int, bytes, int]:
-    """(name hash, ext bytes, dir hash) for an archive path. Rule in knowledge/ba2.json (fact ba2.hashes)."""
+    """(name hash, ext bytes, dir hash) for an archive path. Rule in knowledge/ba2.json (fact ba2.hashes).
+    The game's rule for bytes >= 0x80 is not known: the three vanilla entries with such names carry hashes no
+    byte encoding reproduces, so a non-ASCII name is refused rather than written with a hash the game may miss."""
+    if not name.isascii():
+        raise ForgeError(f"{name}: the archive path has non-ASCII characters; the game's hash for them is unknown",
+                         "rename the file (and its folders) to ASCII letters, digits and punctuation, then pack again")
     p = norm(name)
     d, _, f = p.rpartition("\\")
     stem, dot, ext = f.rpartition(".")
@@ -243,36 +283,58 @@ def collect(root: Path, include: list[str] | None = None) -> list[tuple[str, Pat
     return out
 
 
+def _src_bytes(src: Path | bytes) -> bytes:
+    return src if isinstance(src, bytes) else Path(src).read_bytes()
+
+
+def _names_table(files: list[tuple[str, Path | bytes]]) -> bytes:
+    return b"".join(struct.pack("<H", len(n.encode("cp1252"))) + n.encode("cp1252") for n, _ in files)
+
+
+def _write_streamed(out: Path, table_size: int, write_blobs, finish) -> None:
+    """Write a placeholder table, stream the blobs after it, append the names, then seek back and write the real
+    header and table. One file's data is held at a time; the temp file is removed if anything fails."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(out.suffix + ".tmp")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(b"\0" * table_size)
+            write_blobs(f)
+            names_at = f.tell()
+            finish(f, names_at)
+        os.replace(tmp, out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def write_gnrl(files: list[tuple[str, Path | bytes]], out: Path, version: int = 1, level: int = 6) -> dict:
     if version not in (1, 7, 8):
         raise ForgeError(f"BA2 version {version} is not written", "use 1 (default, every runtime) or 8")
     stored = tuple(rules()["gnrl_stored_extensions"])
-    blobs, records = [], []
-    for name, src in files:
-        data = src if isinstance(src, bytes) else Path(src).read_bytes()
-        nh, ext, dh = name_hashes(name)
-        packed = b""
-        if not name.lower().endswith(stored) and data:
-            c = zlib.compress(data, level)
-            if len(c) < len(data):
-                packed = c
-        blobs.append(packed or data)
-        records.append([nh, ext, dh, 0x00100100, 0, len(packed), len(data), ALIGN])
-    off = HEADER.size + GNRL_REC.size * len(records)
-    for r, b in zip(records, blobs):
-        r[4] = off
-        off += len(b)
-    names = b"".join(struct.pack("<H", len(n.encode("cp1252"))) + n.encode("cp1252") for n, _ in files)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(out.suffix + ".tmp")
-    with open(tmp, "wb") as f:
-        f.write(HEADER.pack(b"BTDX", version, b"GNRL", len(records), off))
+    hashes = [name_hashes(name) for name, _ in files]  # every name is checked before the temp file exists
+    names = _names_table(files)
+    records = []
+
+    def blobs(f):
+        for (name, src), (nh, ext, dh) in zip(files, hashes):
+            data = _src_bytes(src)
+            packed = b""
+            if not name.lower().endswith(stored) and data:
+                c = zlib.compress(data, level)
+                if len(c) < len(data):
+                    packed = c
+            records.append([nh, ext, dh, 0x00100100, f.tell(), len(packed), len(data), ALIGN])
+            f.write(packed or data)
+
+    def finish(f, names_at):
+        f.write(names)
+        f.seek(0)
+        f.write(HEADER.pack(b"BTDX", version, b"GNRL", len(records), names_at))
         for r in records:
             f.write(GNRL_REC.pack(*r))
-        for b in blobs:
-            f.write(b)
-        f.write(names)
-    os.replace(tmp, out)
+
+    _write_streamed(out, HEADER.size + GNRL_REC.size * len(files), blobs, finish)
     return {"archive": str(out), "type": "GNRL", "version": version, "files": len(records),
             "compressed": sum(1 for r in records if r[5]), "bytes": out.stat().st_size}
 
@@ -296,58 +358,69 @@ def chunk_plan(width: int, height: int, mips: int, fmt: int, cube: bool) -> list
     return plan
 
 
+def _dds_head(src: Path | bytes) -> tuple[bytes, int]:
+    """The DDS header bytes (enough for dds.parse) and the file size, without reading the pixel data."""
+    if isinstance(src, bytes):
+        return src[:148], len(src)
+    with open(src, "rb") as f:
+        return f.read(148), os.fstat(f.fileno()).st_size
+
+
 def write_dx10(files: list[tuple[str, Path | bytes]], out: Path, version: int = 1, level: int = 6) -> dict:
     if version not in (1, 7, 8):
         raise ForgeError(f"BA2 version {version} is not written", "use 1 (default) or 8")
-    recs, blobs_per = [], []
+    # Pass 1, headers only: the chunk plan of every texture fixes the table size, and every error is raised
+    # before the temp file exists.
+    plans = []
     for name, src in files:
-        data = src if isinstance(src, bytes) else Path(src).read_bytes()
-        info = dds.parse(data)
+        head, fsize = _dds_head(src)
+        info = dds.parse(head)
         if info["dxgi"] is None:
             raise ForgeError(f"{name}: DDS format {info['format_name']} has no DXGI code", "convert it with f4forge tex convert")
-        body = data[info["header_size"]:]
         cube = info["cubemap"]
-        plan = chunk_plan(info["width"], info["height"], info["mips"], info["dxgi"], cube)
         faces = 6 if cube else 1
-        offsets = []
-        pos = 0
-        for m0, m1 in plan:
+        plan = []
+        for m0, m1 in chunk_plan(info["width"], info["height"], info["mips"], info["dxgi"], cube):
             n = sum(dds.mip_size(max(1, info["width"] >> m), max(1, info["height"] >> m), info["dxgi"])
                     for m in range(m0, m1 + 1)) * faces
-            offsets.append((m0, m1, body[pos:pos + n]))
-            pos += n
-        if pos != len(body):
-            raise ForgeError(f"{name}: DDS payload is {len(body)} bytes, expected {pos} for its mips", "re-export the texture")
-        chunks = []
-        for m0, m1, raw in offsets:
-            c = zlib.compress(raw, level)
-            packed = c if len(c) < len(raw) else b""
-            chunks.append([0, len(packed), len(raw), m0, m1, ALIGN, packed or raw])
+            plan.append((m0, m1, n))
+        body_len = fsize - info["header_size"]
+        if sum(n for _, _, n in plan) != body_len:
+            raise ForgeError(f"{name}: DDS payload is {body_len} bytes, expected {sum(n for _, _, n in plan)} for its mips",
+                             "re-export the texture")
         nh, ext, dh = name_hashes(name)
-        recs.append([nh, ext, dh, 0, len(chunks), DX10_CHUNK.size, info["height"], info["width"], info["mips"],
-                     info["dxgi"], 0x800 | (1 if cube else 0)])
-        blobs_per.append(chunks)
-    off = HEADER.size + sum(DX10_REC.size + DX10_CHUNK.size * len(c) for c in blobs_per)
-    for chunks in blobs_per:
-        for c in chunks:
-            c[0] = off
-            off += len(c[6])
-    names = b"".join(struct.pack("<H", len(n.encode("cp1252"))) + n.encode("cp1252") for n, _ in files)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(out.suffix + ".tmp")
-    with open(tmp, "wb") as f:
-        f.write(HEADER.pack(b"BTDX", version, b"DX10", len(recs), off))
-        for r, chunks in zip(recs, blobs_per):
-            f.write(DX10_REC.pack(*r))
-            for c in chunks:
-                f.write(DX10_CHUNK.pack(*c[:6]))
-        for chunks in blobs_per:
-            for c in chunks:
-                f.write(c[6])
+        rec = [nh, ext, dh, 0, len(plan), DX10_CHUNK.size, info["height"], info["width"], info["mips"],
+               info["dxgi"], 0x800 | (1 if cube else 0)]
+        plans.append((rec, info["header_size"], plan))
+    names = _names_table(files)
+    chunks_per: list[list[list]] = []
+
+    def blobs(f):
+        for (name, src), (_rec, hsize, plan) in zip(files, plans):
+            body = _src_bytes(src)[hsize:]
+            pos, chunks = 0, []
+            for m0, m1, n in plan:
+                raw = body[pos:pos + n]
+                pos += n
+                c = zlib.compress(raw, level)
+                packed = c if len(c) < len(raw) else b""
+                chunks.append([f.tell(), len(packed), len(raw), m0, m1, ALIGN])
+                f.write(packed or raw)
+            chunks_per.append(chunks)
+
+    def finish(f, names_at):
         f.write(names)
-    os.replace(tmp, out)
-    return {"archive": str(out), "type": "DX10", "version": version, "files": len(recs),
-            "chunks": sum(len(c) for c in blobs_per), "bytes": out.stat().st_size, "load": "NOT RUN"}
+        f.seek(0)
+        f.write(HEADER.pack(b"BTDX", version, b"DX10", len(plans), names_at))
+        for (rec, _h, _p), chunks in zip(plans, chunks_per):
+            f.write(DX10_REC.pack(*rec))
+            for c in chunks:
+                f.write(DX10_CHUNK.pack(*c))
+
+    table = HEADER.size + sum(DX10_REC.size + DX10_CHUNK.size * len(p) for _r, _h, p in plans)
+    _write_streamed(out, table, blobs, finish)
+    return {"archive": str(out), "type": "DX10", "version": version, "files": len(plans),
+            "chunks": sum(len(c) for c in chunks_per), "bytes": out.stat().st_size, "load": "NOT RUN"}
 
 
 def pack(src: Path, out: Path, kind: str = "auto", version: int = 1, include: list[str] | None = None) -> dict:

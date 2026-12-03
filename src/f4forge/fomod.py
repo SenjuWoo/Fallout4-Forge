@@ -12,7 +12,6 @@ from xml.sax.saxutils import escape
 
 def generate(manifest: dict, entries: list[str]) -> dict[str, bytes]:
     name = escape(manifest["name"])
-    reqs = "".join(f"\n    <Element>{escape(r['name'])}</Element>" for r in manifest.get("requirements", []))
     info = (f'<?xml version="1.0" encoding="UTF-8"?>\n<fomod>\n  <Name>{name}</Name>\n  <Author>{escape(manifest.get("author") or "")}</Author>\n'
             f'  <Version>{escape(manifest["version"])}</Version>\n  <Description>{escape(manifest.get("description") or "")}</Description>\n'
             f'  <Groups>\n    <element>Fallout 4</element>\n  </Groups>\n</fomod>\n')
@@ -29,7 +28,6 @@ def generate(manifest: dict, entries: list[str]) -> dict[str, bytes]:
     module = (f'<?xml version="1.0" encoding="UTF-8"?>\n<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
               f'xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">\n  <moduleName>{name}</moduleName>\n'
               f'  <requiredInstallFiles>\n    <folder source="Data" destination=""/>\n  </requiredInstallFiles>{opt_xml}\n</config>\n')
-    _ = reqs
     return {"fomod/info.xml": info.encode("utf-8"), "fomod/ModuleConfig.xml": module.encode("utf-8")}
 
 
@@ -51,6 +49,14 @@ def validate_xml(zf) -> list[dict]:
         errs.append({"code": "FOMOD-ROOT", "message": f"root <{root.tag}> must be <config>", "fix": ""})
     if root.find("moduleName") is None:
         errs.append({"code": "FOMOD-NAME", "message": "<moduleName> missing", "fix": ""})
+    from .guards import safe_relative
+    for el in root.iter():
+        if el.tag in ("file", "folder"):
+            for attr in ("source", "destination"):
+                v = (el.get(attr) or "").replace("\\", "/").strip("/")
+                if v and safe_relative(v) is None:
+                    errs.append({"code": "FOMOD-PATH", "message": f"{el.tag} {attr} {el.get(attr)!r} leaves the Data folder "
+                                 "or is not a valid Windows name", "fix": "use a Data-relative path"})
     sources = [el.get("source") for el in root.iter() if el.tag in ("file", "folder") and el.get("source")]
     for s in sources:
         key = s.replace("\\", "/").lower().rstrip("/")
@@ -275,7 +281,12 @@ def install(view, selections: list[str] | None = None) -> dict:
     if not mc:
         from .util import ForgeError
         raise ForgeError("no fomod/ModuleConfig.xml", "this mod has no FOMOD installer")
-    root = _parse(view.read(mc))
+    try:
+        root = _parse(view.read(mc))
+    except ET.ParseError as e:
+        from .util import ForgeError
+        raise ForgeError(f"fomod/ModuleConfig.xml does not parse: {e}",
+                         "fix the XML (f4forge validate <zip> lists the FOMOD problems without installing)")
     picked = {c.lower() for c in (selections or [])}
     from .guards import safe_relative
     rejected: list[str] = []
@@ -359,10 +370,13 @@ def simulate(zf, choices: list[str] | None = None) -> dict:
             "rejected": r["rejected"]}
 
 
-def build_package(plan: dict, source: Path, out: Path) -> dict:
+def build_package(plan: dict, source: Path, out: Path, game_root: Path | None = None) -> dict:
     """The source folder plus fomod/ from the plan, as a deterministic zip (out ends in .zip) or a folder."""
     import shutil
     import zipfile
+
+    from .guards import detect_game_root, guard_write_target
+    guard_write_target(out, game_root or detect_game_root())
     gen = from_plan(plan)
     files = sorted((p for p in source.rglob("*") if p.is_file() and not p.relative_to(source).as_posix().lower().startswith("fomod/")),
                    key=lambda p: p.relative_to(source).as_posix().lower())
@@ -378,16 +392,8 @@ def build_package(plan: dict, source: Path, out: Path) -> dict:
         raise ForgeError(f"{len(missing)} plan source(s) not in {source}: {', '.join(sorted(set(missing))[:5])}",
                          "fix the plan paths or the source folder layout")
     if out.suffix.lower() == ".zip":
-        out.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
-            for name, data in sorted(gen.items()):
-                zi = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
-                zi.compress_type = zipfile.ZIP_DEFLATED
-                zf.writestr(zi, data)
-            for p in files:
-                zi = zipfile.ZipInfo(p.relative_to(source).as_posix(), (2020, 1, 1, 0, 0, 0))
-                zi.compress_type = zipfile.ZIP_DEFLATED
-                zf.writestr(zi, p.read_bytes())
+        from .package import _zip
+        _zip(list(gen.items()) + [(p.relative_to(source).as_posix(), p.read_bytes()) for p in files], out)
         with zipfile.ZipFile(out) as zf:
             errs = validate_xml(zf)
     else:
@@ -426,13 +432,24 @@ def test_install(target: Path, selections: list[str] | None, out: Path | None, g
         view, read = zf, zf.read
     else:
         raise ForgeError(f"{target.name}: pass a FOMOD folder or .zip", "unpack .7z/.rar first, or use f4forge mod inspect")
+    if out:
+        from .guards import detect_game_root, guard_write_target
+        guard_write_target(out, game_root or detect_game_root())
     r = install(view, selections)
+    # A file and a folder with the same name cannot both exist on disk; say which, before writing anything.
+    low = {d.lower() for d in r["files"]}
+    clash = sorted(d for d in r["files"] if any("/".join(d.lower().split("/")[:i]) in low for i in range(1, d.count("/") + 1)))
+    if clash:
+        parent = next(a for a in sorted(low) if clash[0].lower().startswith(a + "/"))
+        raise ForgeError(f"the FOMOD installs both a file and a folder named {parent} (e.g. {clash[0]})",
+                         "rename the file or the folder in the archive, then test-install again")
     dest = out or Path(tempfile.mkdtemp(prefix="f4f-fomod-"))
     tmp = None if out else dest
     try:
         if out and out.exists() and any(out.iterdir()):
             raise ForgeError(f"{out} is not empty", "pick an empty folder")
         from .guards import inside
+        written = []
         for dst, src in r["files"].items():
             p = dest / dst
             if not inside(p, dest):  # belt and braces after safe_relative
@@ -440,13 +457,14 @@ def test_install(target: Path, selections: list[str] | None, out: Path | None, g
                 continue
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(read(src))
-        report = inspect_folder(dest, game_root, source_kind="fomod-install") if r["files"] else None
-        return {"source": str(target), "selections": selections or [], "installed_files": len(r["files"]),
-                "files": sorted(r["files"])[:200], "flags": r["flags"], "decisions": r["decisions"],
+            written.append(dst)
+        report = inspect_folder(dest, game_root, source_kind="fomod-install") if written else None
+        return {"source": str(target), "selections": selections or [], "installed_files": len(written),
+                "files": sorted(written)[:200], "flags": r["flags"], "decisions": r["decisions"],
                 "rejected": r["rejected"],
                 "sandbox": str(dest) if out else None,
                 "inspect": {k: report[k] for k in ("categories", "plugins", "archives", "issues", "ok")} if report else None,
-                "ok": bool(r["files"]) and (report or {}).get("ok", False) and not r["rejected"]}
+                "ok": bool(written) and (report or {}).get("ok", False) and not r["rejected"]}
     finally:
         if tmp is not None:
             shutil.rmtree(tmp, ignore_errors=True)

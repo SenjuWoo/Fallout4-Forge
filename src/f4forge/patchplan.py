@@ -25,7 +25,9 @@ from pathlib import Path
 from .util import ForgeError, load_json
 
 SCHEMA = "f4forge-records-patch/1"
-FORMKEY = re.compile(r"^[0-9A-Fa-f]{6}:[^:/\\]+\.(esm|esp|esl)$")
+FORMKEY = re.compile(r"^[0-9A-Fa-f]{6}:[^:/\\]+\.(esm|esp|esl)$", re.I)  # the worker accepts any letter case
+# EditorIDs the game and the worker store without loss (cp1252, no spaces): letters, digits, underscores.
+EDID = re.compile(r"^[A-Za-z0-9_]+$")
 FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
 OPS = ("override", "new", "edit")
 
@@ -56,7 +58,7 @@ def validate(plan: dict) -> list[dict]:
         if kind == "new":
             if not re.fullmatch(r"[A-Za-z0-9_]{4}", str(op.get("type", ""))):
                 errs.append(_err(i, "new needs a 4-letter type such as MISC, KYWD, WEAP"))
-            if not re.fullmatch(r"[A-Za-z0-9_]+", str(op.get("edid", ""))):
+            if not EDID.match(str(op.get("edid", ""))):
                 errs.append(_err(i, "new needs an edid of letters, digits and underscores"))
         if kind == "edit" and not (FORMKEY.match(str(op.get("formkey", ""))) or op.get("edid")):
             errs.append(_err(i, "edit needs the formkey or edid of a record already in the target"))

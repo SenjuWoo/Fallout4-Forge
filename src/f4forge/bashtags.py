@@ -1,6 +1,6 @@
 r"""Bash tags (Relev, Delev, ...) per plugin, the way Wrye Bash reads them: the plugin header description
-(`{{BASH:Relev,Delev}}`), Data/BashTags/<plugin>.txt, Wrye Bash's bundled taglist, then the LOOT masterlist and
-userlist (Vortex keeps both under %APPDATA%\Vortex\fallout4). A `-Tag` entry removes a tag. Regex plugin names
+(`{{BASH:Relev,Delev}}`), Wrye Bash's bundled taglist, the LOOT masterlist and userlist (Vortex keeps both under
+%APPDATA%\Vortex\fallout4), then Data/BashTags/<plugin>.txt, which wins. A `-Tag` entry removes a tag. Regex plugin names
 in the masterlists are skipped. Tags set inside Wrye Bash's own settings are not readable here.
 """
 from __future__ import annotations
@@ -71,7 +71,14 @@ def tags_for(game_root: Path, plugins: list[str], loot_files: list[Path] | None 
             continue
         for m in HEADER_TAGS.finditer(desc):
             _apply(out, n, [x for x in re.split(r"[,;]", m.group(1))])
-    # Wrye Bash's own sources: Data/BashTags/<plugin>.txt (comma or line separated) and its bundled taglist.
+    # Precedence as Wrye Bash applies it (bosh ModInfo.reloadBashTags): description, then LOOT (Wrye Bash's bundled
+    # taglist, masterlist, userlist), then Data/BashTags/<plugin>.txt, which wins over both.
+    wrye = ci_path(game_root, "Mopy/taglists/Fallout4/taglist.yaml")
+    loot = from_loot(([wrye] if wrye else []) + _loot_files(loot_files))
+    want = {p.lower() for p in plugins}
+    for name, items in loot:
+        if name.lower() in want:
+            _apply(out, name, items)
     btdir = ci_child(data, "BashTags") if data else None
     for n in plugins:
         f = ci_child(btdir, Path(n).stem + ".txt") if btdir else None
@@ -80,10 +87,4 @@ def tags_for(game_root: Path, plugins: list[str], loot_files: list[Path] | None 
                 _apply(out, n, re.split(r"[,\n]", f.read_text(encoding="utf-8", errors="replace")))
             except OSError:
                 pass
-    wrye = ci_path(game_root, "Mopy/taglists/Fallout4/taglist.yaml")
-    loot = from_loot(([wrye] if wrye else []) + _loot_files(loot_files))
-    want = {p.lower() for p in plugins}
-    for name, items in loot:
-        if name.lower() in want:
-            _apply(out, name, items)
     return {k: v for k, v in out.items() if v}

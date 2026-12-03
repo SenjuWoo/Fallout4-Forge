@@ -135,12 +135,48 @@ def mcm_files(mcm: dict) -> dict[str, str]:
     return files
 
 
+def _shape_errors(plan: dict) -> list[str]:
+    """Type checks for every value validate_plan and build read, so a malformed plan is a list of problems."""
+    def dicts(v):
+        return v is None or (isinstance(v, list) and all(isinstance(x, dict) for x in v))
+    errs = []
+    if not dicts(plan.get("robco")):
+        errs.append("robco must be a list of objects")
+    else:
+        errs += [f"robco #{i}: patches must be a list of objects" for i, e in enumerate(plan.get("robco") or [], 1)
+                 if not dicts(e.get("patches"))]
+    bos = plan.get("bos")
+    if bos is not None and not isinstance(bos, dict):
+        errs.append("bos must be an object")
+    elif bos:
+        errs += [f"bos {k} must be a list of objects" for k in ("forms", "references", "transforms", "filtered")
+                 if not dicts(bos.get(k))]
+        errs += ["bos filtered: section must be text, filter a list, rules a list of objects"
+                 for f in (bos.get("filtered") or []) if isinstance(f, dict)
+                 and not (isinstance(f.get("section"), str) and isinstance(f.get("filter"), list) and dicts(f.get("rules")))]
+    mcm = plan.get("mcm")
+    if mcm is not None and not isinstance(mcm, dict):
+        errs.append("mcm must be an object")
+    elif mcm:
+        if not dicts(mcm.get("pages")) or not dicts(mcm.get("settings")):
+            errs.append("mcm: pages and settings must be lists of objects")
+        else:
+            errs += ["mcm: page settings must be a list of objects" for p in mcm.get("pages") or [] if not dicts(p.get("settings"))]
+    return errs
+
+
 def validate_plan(plan: dict) -> list[str]:
     errs = []
     if not isinstance(plan, dict) or plan.get("schema") != SCHEMA:
         return [f"schema must be {SCHEMA!r}"]
+    from .guards import unsafe_name
+    shape = _shape_errors(plan)
+    if shape:
+        return shape
     robco_folders = load_json(KNOWLEDGE_DIR / "robco.json")["folders"]
     for i, e in enumerate(plan.get("robco") or [], 1):
+        if unsafe_name(str(e.get("file", ""))):
+            errs.append(f"robco #{i}: file {e.get('file')!r} is not a valid Windows file name")
         if e.get("folder") not in robco_folders:
             errs.append(f"robco #{i}: folder must be one of {', '.join(robco_folders)}")
         if not re.fullmatch(r"[^\\/:*?\"<>|]+\.ini", str(e.get("file", ""))) or ".." in str(e.get("file", "")):
@@ -150,7 +186,7 @@ def validate_plan(plan: dict) -> list[str]:
     bos = plan.get("bos")
     if bos:
         if (not str(bos.get("file", "")).lower().endswith("_swap.ini") or any(c in bos["file"] for c in "/\\:")
-                or ".." in bos["file"]):
+                or ".." in bos["file"] or unsafe_name(bos["file"])):
             errs.append("bos: file must be a plain <Name>_SWAP.ini name")
         for kind in ("forms", "references", "transforms"):
             for j, r in enumerate(bos.get(kind) or [], 1):
@@ -158,14 +194,21 @@ def validate_plan(plan: dict) -> list[str]:
                     errs.append(f"bos {kind} #{j}: needs orig{'' if kind == 'transforms' else ' and swap'}")
     mcm = plan.get("mcm")
     if mcm:
-        if not re.fullmatch(r"[A-Za-z0-9_ .-]+", str(mcm.get("modName", ""))) or ".." in str(mcm.get("modName", "")):
-            errs.append("mcm: modName is required (letters, digits, space, _ . -)")
+        mod_name = str(mcm.get("modName", ""))
+        if not re.fullmatch(r"[A-Za-z0-9_ .-]+", mod_name) or ".." in mod_name or unsafe_name(mod_name):
+            errs.append("mcm: modName is required (letters, digits, space, _ . -; not a device name, not ending in a dot "
+                        "or space)")
         for p in mcm.get("pages") or [{"settings": mcm.get("settings") or []}]:
             for s in p.get("settings") or []:
                 if not s.get("type"):
                     errs.append("mcm: a setting has no type")
                 elif s["type"] in SOURCE_BY_TYPE and not s.get("id") and not s.get("sourceForm"):
                     errs.append(f"mcm: {s['type']} '{s.get('text', '')}' needs an id")
+                elif s["type"] in SOURCE_BY_TYPE and s.get("default") is not None:
+                    try:
+                        _ini_value(s["default"], _source(s))
+                    except (TypeError, ValueError):
+                        errs.append(f"mcm: {s.get('id')} default {s['default']!r} is not a {_source(s)} value")
                 elif s["type"] == "hotkey" and not (s.get("id") and s.get("action")):
                     errs.append("mcm: a hotkey needs id and action")
     if not (plan.get("robco") or bos or mcm):

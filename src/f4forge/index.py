@@ -12,6 +12,7 @@ from .home import home_dir, require_writable
 from .util import ForgeError, ci_child, save_json
 
 _ASSETS: dict[str, set] = {}
+_ASSET_MAP: dict[str, dict] = {}  # path -> providing archive (or "loose"), loaded once per process
 
 
 def index_dir() -> Path:
@@ -45,7 +46,19 @@ def build_assets(game_root: Path) -> dict:
     with open(index_dir() / "assets.json", "w", encoding="utf-8") as f:
         json.dump({"meta": out, "assets": names}, f)
     _ASSETS.clear()
+    _ASSET_MAP.clear()
     return out
+
+
+def _asset_map() -> dict | None:
+    p = index_dir() / "assets.json"
+    if not p.is_file():
+        return None
+    key = str(p)
+    if key not in _ASSET_MAP:
+        with open(p, encoding="utf-8") as f:
+            _ASSET_MAP[key] = json.load(f)["assets"]
+    return _ASSET_MAP[key]
 
 
 def assets(game_root: Path | None = None, required: bool = False) -> set | None:
@@ -56,17 +69,13 @@ def assets(game_root: Path | None = None, required: bool = False) -> set | None:
         return None
     key = str(p)
     if key not in _ASSETS:
-        with open(p, encoding="utf-8") as f:
-            _ASSETS[key] = set(json.load(f)["assets"])
+        _ASSETS[key] = set(_asset_map())
     return _ASSETS[key]
 
 
 def asset_source(path: str) -> str | None:
-    p = index_dir() / "assets.json"
-    if not p.is_file():
-        return None
-    with open(p, encoding="utf-8") as f:
-        return json.load(f)["assets"].get(path.replace("/", "\\").lower())
+    m = _asset_map()
+    return m.get(path.replace("/", "\\").lower()) if m is not None else None
 
 
 def build_scripts(game_root: Path) -> dict:
@@ -100,18 +109,52 @@ def build(game_root: Path, records: bool = True) -> dict:
     return out
 
 
-def find_records(edid: str, limit: int = 50, rtype: str | None = None) -> list[dict]:
+def find_records(edid: str, limit: int = 50, rtype: str | None = None, exact: bool = False,
+                 plugin: str | None = None) -> list[dict]:
+    """EditorID search in the record index. exact: whole EditorID; plugin: only records whose winning override is
+    in that plugin (the index keeps the winner only)."""
     p = index_dir() / "records.jsonl"
     if not p.is_file():
         raise ForgeError("no record index yet", "f4forge index")
     q = edid.lower()
     t = rtype.upper() if rtype else None
+    pl = plugin.lower() if plugin else None
     out = []
     with open(p, encoding="utf-8") as f:
         for ln in f:
             r = json.loads(ln)
-            if q in (r.get("edid") or "").lower() and (t is None or (r.get("type") or "").upper() == t):
+            e = (r.get("edid") or "").lower()
+            if (e == q if exact else q in e) and (t is None or (r.get("type") or "").upper() == t) and \
+                    (pl is None or (r.get("winning") or "").lower() == pl):
                 out.append(r)
                 if len(out) >= limit:
                     break
     return out
+
+
+def freshness(game_root: Path) -> dict | None:
+    """None without an index; else its build facts and what has changed since: plugins.txt edited later, or a
+    different number of active plugins than the record index covers."""
+    meta_p = index_dir() / "index.json"
+    if not meta_p.is_file():
+        return None
+    from .util import load_json
+    meta = load_json(meta_p)
+    built = meta_p.stat().st_mtime
+    stale = []
+    try:
+        from .loadorder import load_order
+        lo = load_order(game_root)
+        ptxt = Path(lo["plugins_txt"]) if lo["plugins_txt"] else None
+        if ptxt and ptxt.is_file() and ptxt.stat().st_mtime > built:
+            stale.append("plugins.txt changed after the index was built (fix: f4forge index)")
+        if (meta.get("records") or {}).get("skipped"):
+            stale.append("the record step of the last index build failed; records.jsonl is older than the index "
+                         "(fix: f4forge index)")
+        n = (meta.get("records") or {}).get("plugins")
+        if n is not None and n != lo["active"]:
+            stale.append(f"the record index covers {n} plugins, the load order has {lo['active']} (fix: f4forge index)")
+    except ForgeError as e:
+        stale.append(f"load order unreadable: {e}")
+    return {"meta": {"built": (meta.get("assets") or {}).get("built"), "assets": (meta.get("assets") or {}).get("assets"),
+                     "records": (meta.get("records") or {}).get("records")}, "stale": stale}

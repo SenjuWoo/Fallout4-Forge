@@ -73,9 +73,12 @@ def _zip(entries: list[tuple[str, bytes]], out: Path) -> None:
 
 
 def build(root: Path, out_dir: Path | None = None, archives: bool | None = None, ba2_version: int | None = None,
-          with_fomod: bool | None = None) -> dict:
+          with_fomod: bool | None = None, game_root: Path | None = None) -> dict:
+    from .guards import detect_game_root, guard_write_target
     from .project import load_manifest
     m = load_manifest(root)
+    out_dir = out_dir or root / "dist"
+    guard_write_target(out_dir, game_root or detect_game_root())
     pk = m.get("package", {})
     archives = pk.get("archives", False) if archives is None else archives
     ba2_version = ba2_version or pk.get("ba2_version", 1)
@@ -90,10 +93,14 @@ def build(root: Path, out_dir: Path | None = None, archives: bool | None = None,
         if not plugin:
             raise ForgeError("BA2 packing needs a plugin (the game loads archives named after a plugin)", "add --kind plugin or drop --archives")
         stem = Path(plugin).stem
-        tex = [(r, p) for r, p in files if r.lower().startswith("textures/") and r.lower().endswith(".dds")]
-        main = [(r, p) for r, p in files if (r, p) not in tex and not r.lower().startswith(LOOSE_PREFIXES)
+        # data/Options/<Name>/ stays loose: those files are FOMOD choices, never part of the main archives.
+        packable = [(r, p) for r, p in files if not r.lower().startswith("options/")]
+        tex = [(r, p) for r, p in packable if r.lower().startswith("textures/") and r.lower().endswith(".dds")]
+        tex_set = set(tex)
+        main = [(r, p) for r, p in packable if (r, p) not in tex_set and not r.lower().startswith(LOOSE_PREFIXES)
                 and "/" in r and not r.lower().endswith((".esp", ".esm", ".esl", ".ini"))]
-        loose = [(r, p) for r, p in files if (r, p) not in tex and (r, p) not in main]
+        packed_set = tex_set | set(main)
+        loose = [(r, p) for r, p in files if (r, p) not in packed_set]
         from . import ba2
         tmp = Path(tempfile.mkdtemp(prefix="f4f-pack-"))
         try:
@@ -118,7 +125,6 @@ def build(root: Path, out_dir: Path | None = None, archives: bool | None = None,
         entries = [(n if n.lower().startswith("options/") else "Data/" + n, d) for n, d in entries]
         for n, d in generate(m, [n for n, _ in entries]).items():
             entries.append((n, d))
-    out_dir = out_dir or root / "dist"
     zpath = out_dir / f"{m['id']}-{m['version']}.zip"
     _zip(entries, zpath)
     receipt = {"project": m["name"], "id": m["id"], "version": m["version"], "forge_version": FORGE_VERSION,
@@ -132,6 +138,7 @@ def build(root: Path, out_dir: Path | None = None, archives: bool | None = None,
 
 
 def validate(zpath: Path, manifest: dict | None = None) -> dict:
+    from .guards import safe_relative
     errors, warnings = [], []
     names = []
     try:
@@ -148,8 +155,10 @@ def validate(zpath: Path, manifest: dict | None = None) -> dict:
             names.append(n)
             low = n.lower()
             rel = low[5:] if has_fomod and low.startswith("data/") else low
-            if n.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", n) or ".." in n.replace("\\", "/").split("/"):
-                errors.append({"code": "ZIP-PATH", "message": f"unsafe entry path {n}", "fix": "entries must be relative"})
+            if safe_relative(n) is None:
+                errors.append({"code": "ZIP-PATH", "message": f"unsafe entry path {n}",
+                               "fix": "entries must be relative, without '..', and valid Windows names (no device name, "
+                                      "colon, or trailing dot/space)"})
             if low in lower_seen:
                 errors.append({"code": "ZIP-CASE", "message": f"{n} and {lower_seen[low]} differ only in case", "fix": "rename one"})
             lower_seen[low] = n

@@ -118,10 +118,12 @@ def _paperwork(root: Path, m: dict) -> None:
 
 
 def new_project(name: str, kinds: list[str], out: Path, author: str = "", description: str = "",
-                light: bool = True, force: bool = False) -> dict:
+                light: bool = True, force: bool = False, game_root: Path | None = None) -> dict:
     unknown = [k for k in kinds if k not in KINDS]
     if unknown:
         raise ForgeError(f"unknown kind(s): {', '.join(unknown)}", "kinds: " + ", ".join(KINDS))
+    from .guards import detect_game_root, guard_write_target
+    guard_write_target(out, game_root or detect_game_root())
     if out.exists() and any(out.iterdir()) and not force:
         raise ForgeError(f"{out} is not empty", "choose an empty folder or pass --force to add kinds")
     out.mkdir(parents=True, exist_ok=True)
@@ -271,7 +273,7 @@ def build(root: Path, game_root: Path | None = None, skip: list[str] | None = No
                 name += ".bgsm"
             dst = root / "data" / "Materials" / rel.parent / name
             dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(bgsm.build(json.loads(f.read_text(encoding="utf-8"))))
+            dst.write_bytes(bgsm.build(_read_json(f, "fix the material JSON (one object per material file)")))
             n += 1
         return {"materials": n}
 
@@ -292,8 +294,8 @@ def build(root: Path, game_root: Path | None = None, skip: list[str] | None = No
         spec = root / "source" / "audio" / "lines.json"
         if not spec.is_file():
             return None
-        doc = json.loads(spec.read_text(encoding="utf-8"))
-        if not doc.get("lines"):
+        doc = _read_json(spec, "fix source/audio/lines.json")
+        if not isinstance(doc, dict) or not doc.get("lines"):
             return None
         from . import audio
         made = []
@@ -302,6 +304,12 @@ def build(root: Path, game_root: Path | None = None, skip: list[str] | None = No
                             ln["voice_type"], ln["info"], ln.get("response", 1), game_root)
             made.append(r["data_path"])
         return {"voice_files": made}
+
+    def _read_json(f, fix):
+        try:
+            return json.loads(f.read_text(encoding="utf-8-sig"))
+        except ValueError as e:
+            raise ForgeError(f"{f.relative_to(root).as_posix()} is not valid JSON: {e}", fix)
 
     step("plugin", do_plugin)
     step("scripts", do_scripts)
@@ -349,7 +357,8 @@ def bump(root: Path, part: str) -> dict:
         p = root / vf["file"]
         if p.is_file():
             text = p.read_text(encoding="utf-8")
-            p.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+            # whole version only: "11.0.0" or "1.0.0.5" are other versions that merely contain the old one
+            p.write_text(re.sub(r"(?<![\d.])" + re.escape(old) + r"(?!\.?\d)", new, text), encoding="utf-8", newline="\n")
             changed.append(vf["file"])
     cl = root / "CHANGELOG.md"
     if cl.is_file():

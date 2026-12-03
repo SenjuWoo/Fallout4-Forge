@@ -177,10 +177,24 @@ def build(doc: dict) -> bytes:
             if name not in doc:
                 raise ForgeError(f"material JSON lacks {name} (needed for version {doc.get('Version')})",
                                  "start from f4forge material show of a similar material")
-            out += _write(typ, doc[name])
+            try:
+                out += _write(typ, doc[name])
+            except UnicodeEncodeError as e:
+                raise ForgeError(f"material field {name}: {doc[name]!r} has a character outside Latin-1 "
+                                 f"({e.object[e.start:e.end]!r})", "use Latin-1 characters in material paths")
+            except (ValueError, TypeError, KeyError, struct.error) as e:
+                raise ForgeError(f"material field {name} ({typ}): {doc[name]!r} is not a valid value ({e})",
+                                 f"give {name} a {_TYPE_HINT[typ]}")
     if doc.get("TrailingHex"):
-        out += bytes.fromhex(doc["TrailingHex"])
+        try:
+            out += bytes.fromhex(doc["TrailingHex"])
+        except (ValueError, TypeError) as e:
+            raise ForgeError(f"material field TrailingHex is not hex ({e})", "remove TrailingHex or give hex digits")
     return bytes(out)
+
+
+_TYPE_HINT = {"u32": "whole number 0..4294967295", "f32": "number", "u8": "whole number 0..255",
+              "bool": "true or false", "color": "list of three numbers", "str": "string (or {\"raw_hex\": ...})"}
 
 
 def textures(doc: dict) -> dict:
@@ -202,8 +216,8 @@ def roundtrip_archive(archive: Path) -> dict:
             if not e["name"].lower().endswith((".bgsm", ".bgem")):
                 continue
             n += 1
-            data = arc.read(e, f)
             try:
+                data = arc.read(e, f)  # inside the try: one damaged entry is one failed row
                 doc = parse(data)
                 if doc["Type"] == "JSON":
                     versions["JSON text"] = versions.get("JSON text", 0) + 1

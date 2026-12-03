@@ -37,7 +37,7 @@ DDSD_CAPS, DDSD_HEIGHT, DDSD_WIDTH, DDSD_PITCH = 0x1, 0x2, 0x4, 0x8
 DDSD_PIXELFORMAT, DDSD_MIPMAPCOUNT, DDSD_LINEARSIZE = 0x1000, 0x20000, 0x80000
 DDPF_ALPHAPIXELS, DDPF_ALPHA, DDPF_FOURCC, DDPF_RGB, DDPF_LUMINANCE = 0x1, 0x2, 0x4, 0x40, 0x20000
 CAPS_COMPLEX, CAPS_TEXTURE, CAPS_MIPMAP = 0x8, 0x1000, 0x400000
-CAPS2_CUBEMAP_ALL = 0xFE00
+CAPS2_CUBEMAP_ALL, CAPS2_VOLUME = 0xFE00, 0x200000
 
 
 def format_name(code: int | None) -> str:
@@ -102,12 +102,14 @@ def parse(data: bytes) -> dict:
     pf_size, pf_flags, fourcc, bits, rm, gm, bm, am = struct.unpack_from("<II4sIIIII", data, 76)
     caps, caps2 = struct.unpack_from("<II", data, 108)
     code, cube, hsize = None, bool(caps2 & 0x200), 128
+    volume, arr = bool(caps2 & CAPS2_VOLUME), 1
     if pf_flags & DDPF_FOURCC:
         if fourcc == b"DX10":
             if len(data) < 148:
                 raise ForgeError("DDS DX10 header truncated", "re-export the texture")
             code, dim, misc, arr, _ = struct.unpack_from("<IIIII", data, 128)
             cube = cube or bool(misc & 0x4)
+            volume = volume or dim == 4
             hsize = 148
         elif fourcc in FOURCC_TO_DXGI:
             code = FOURCC_TO_DXGI[fourcc]
@@ -125,11 +127,20 @@ def parse(data: bytes) -> dict:
     elif pf_flags & DDPF_ALPHA and bits == 8:
         code = 65
     mips = mips if (flags & DDSD_MIPMAPCOUNT and mips) else 1
+    full = max(width, height, 1).bit_length()
+    if mips > full:
+        raise ForgeError(f"DDS header claims {mips} mips; a {width}x{height} texture has at most {full}",
+                         "the header is damaged; re-export the texture")
     out = {"width": width, "height": height, "mips": mips, "dxgi": code, "format_name": format_name(code),
            "cubemap": cube, "header_size": hsize, "fourcc": fourcc.decode("ascii", "replace").strip("\0") if
            pf_flags & DDPF_FOURCC else None, "depth": depth, "bytes": len(data)}
     if code in DXGI:
-        expected = chain_size(width, height, mips, code, 6 if cube else 1)
+        if volume:
+            # A volume texture's depth halves with every mip, like its width and height.
+            expected = sum(mip_size(max(1, width >> m), max(1, height >> m), code) * max(1, depth >> m)
+                           for m in range(mips))
+        else:
+            expected = chain_size(width, height, mips, code, (6 if cube else 1) * max(1, arr))
         out["payload_bytes"] = len(data) - hsize
         out["payload_expected"] = expected
     return out

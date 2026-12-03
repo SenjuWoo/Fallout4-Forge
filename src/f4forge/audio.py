@@ -22,6 +22,8 @@ def fuz_unpack(data: bytes) -> tuple[bytes, bytes]:
     if len(data) < 12 or data[:4] != b"FUZE":
         raise ForgeError("not a FUZ file (no FUZE magic)", "pass a .fuz")
     ver, lip_size = struct.unpack_from("<II", data, 4)
+    if ver != 1:
+        raise ForgeError(f"FUZ version {ver}; Fallout 4 writes version 1 (fact audio.fuz)", "the file is damaged or not a Fallout 4 FUZ")
     if 12 + lip_size > len(data):
         raise ForgeError("FUZ LIP size runs past the end", "the file is truncated")
     return data[12:12 + lip_size], data[12 + lip_size:]
@@ -106,7 +108,11 @@ def lip(wav: Path, text: str, out: Path, game_root: Path | None, language: str =
 
 
 def voice_path(plugin: str, voice_type: str, info_formid: str, response: int = 1) -> str:
-    fid = int(info_formid, 16) & 0xFFFFFF if isinstance(info_formid, str) else int(info_formid) & 0xFFFFFF
+    try:
+        fid = int(info_formid, 16) & 0xFFFFFF if isinstance(info_formid, str) else int(info_formid) & 0xFFFFFF
+    except ValueError:
+        raise ForgeError(f"--info {info_formid!r} is not a hexadecimal FormID",
+                         "pass the INFO record's FormID in hex, e.g. --info 0100ABCD")
     return rules()["voice"]["path"].format(plugin=plugin, voicetype=voice_type, info=fid, response=response)
 
 
@@ -122,11 +128,13 @@ def voice(wav: Path, text: str, data_root: Path, plugin: str, voice_type: str, i
     try:
         x = encode(wav, tmp / "line.xwm", game_root)
         lp = lip(wav, text, tmp / "line.lip", game_root)
-        data = fuz_pack(Path(lp["lip"]).read_bytes(), Path(x["xwm"]).read_bytes())
+        lip_data, xwm_data = Path(lp["lip"]).read_bytes(), Path(x["xwm"]).read_bytes()
+        data = fuz_pack(lip_data, xwm_data)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     l2, a2 = fuz_unpack(target.read_bytes())
+    # Read back from disk: the written FUZ must give back the exact LIP and XWM that went in.
     return {"fuz": str(target), "data_path": rel, "bytes": len(data), "lip_bytes": len(l2), "xwm_bytes": len(a2),
-            "unpacks": 12 + len(l2) + len(a2) == len(data)}
+            "unpacks": (l2, a2) == (lip_data, xwm_data)}
