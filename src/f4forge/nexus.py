@@ -53,6 +53,51 @@ def find(name: str, game: str = "fallout4", limit: int = 10) -> list[dict]:
     return [{**n, "url": f"https://www.nexusmods.com/{game}/mods/{n['modId']}"} for n in data["mods"]["nodes"]]
 
 
+def nexus_changelog(text: str, version: str | None = None) -> str:
+    """One version of a CHANGELOG.md in the shape the Nexus "Add changelog" box needs (fact nexus.changelog_format):
+    Nexus and Vortex turn every line break into its own bullet, so each change is exactly one line - wrapped
+    lines and sub-bullets are folded into their change, blank lines and list markers are dropped, and a group
+    heading (Fixed, Added, ...) becomes a prefix on each of its lines instead of a bullet of its own."""
+    import re
+    sections, cur = {}, None
+    for ln in text.splitlines():
+        m = re.match(r"##\s+\[?v?(\d[\w.\-]*)", ln)
+        if m:
+            cur = sections.setdefault(m.group(1), [])
+        elif cur is not None:
+            cur.append(ln)
+    if not sections:
+        return ""
+    body = sections.get(version) if version in sections else next(iter(sections.values()))
+    items, group, open_item, base = [], "", False, None  # base: indent of this group's top-level bullets
+
+    def clean(s):
+        s = re.sub(r"[`*_]{1,2}([^`*_]+)[`*_]{1,2}", r"\1", s)        # inline code and emphasis marks
+        return re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s).strip()   # links keep their text
+    for ln in body:
+        s = ln.strip()
+        if not s:
+            open_item = False
+            continue
+        head = re.match(r"#{3,}\s*(.+?)\s*:?$", s) or (re.match(r"([A-Z][A-Za-z ]{1,24}?):?$", s) if ln == s else None)
+        if head and not re.match(r"[-*+] ", s):
+            group, open_item, base = head.group(1), False, None
+            continue
+        bullet = re.match(r"[-*+]\s+(.*)", s)
+        indent = len(ln) - len(ln.lstrip())
+        if bullet and (base is None or indent < base):
+            base = indent
+        top = bullet and indent == base
+        if top or not (open_item and items):
+            items.append((group, clean(bullet.group(1) if bullet else s)))
+        else:
+            g, t = items[-1]
+            piece = clean(bullet.group(1) if bullet else s)
+            items[-1] = (g, (t.rstrip(":;,. ") + "; " + piece) if bullet else (t + " " + piece).strip())
+        open_item = True
+    return "\n".join((f"{g}: {t}" if g else t) for g, t in items if t) + ("\n" if items else "")
+
+
 def page_kit(root: Path) -> dict:
     from .project import load_manifest
     m = load_manifest(root)
@@ -70,7 +115,10 @@ def page_kit(root: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "description.bbcode").write_text(desc, encoding="utf-8", newline="\n")
     (out / "changelog.md").write_text(changelog, encoding="utf-8", newline="\n")
+    # What gets pasted into the Nexus changelog box for this version: one line per change.
+    (out / "changelog-nexus.txt").write_text(nexus_changelog(changelog, m["version"]), encoding="utf-8", newline="\n")
     (out / "file-description.txt").write_text(f"{m['name']} {m['version']}" + (f" - main file ({plugin})" if plugin else ""),
                                               encoding="utf-8", newline="\n")
-    return {"folder": str(out), "files": ["description.bbcode", "changelog.md", "file-description.txt"],
+    return {"folder": str(out), "files": ["description.bbcode", "changelog.md", "changelog-nexus.txt", "file-description.txt"],
+            "changelog_paste": "changelog-nexus.txt (one line per change: Nexus and Vortex bullet every line break)",
             "requirements_linked": len([r for r in reqs if r.get("nexus")]), "upload": "manual (Nexus has no public upload API)"}

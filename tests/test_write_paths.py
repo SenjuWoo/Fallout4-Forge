@@ -588,6 +588,26 @@ class EveryWriterGuardedTests(WriteBase):
         for argv in (["check"], ["bump", "patch"], ["package"]):
             self.assertEqual(run_cli(*argv, "--project", str(self.tmp / "p"))[0], 2, argv)
 
+    def test_nexus_changelog_is_one_line_per_change(self):
+        # Nexus and Vortex bullet every line break: wrapped lines, blank lines, markers and heading lines must go.
+        from f4forge.nexus import nexus_changelog, page_kit
+        text = ("# Changelog\n\n## 3.4.0 - 2026-12-04\n\nFixed\n  - Animals no longer carry\n    goat hides.\n"
+                "  - Delphine walks back to `Riverwood`.\n\n### Added\n- Installer page:\n    - Complete: everything.\n"
+                "    - Daily Life only: town life.\n  Each set installs the same file.\n\n## 3.3.0\n- old\n")
+        self.assertEqual(nexus_changelog(text, "3.4.0").splitlines(), [
+            "Fixed: Animals no longer carry goat hides.",
+            "Fixed: Delphine walks back to Riverwood.",
+            "Added: Installer page; Complete: everything; Daily Life only: town life. Each set installs the same file."])
+        self.assertEqual(nexus_changelog(text, "3.3.0"), "old\n")
+        self.assertEqual(nexus_changelog("no versions here", "1.0.0"), "")
+        root = self.project("CL")
+        write(root / "CHANGELOG.md", text.replace("3.4.0", "1.0.0"))
+        r = page_kit(root)
+        self.assertIn("changelog-nexus.txt", r["files"])
+        out = (root / "dist" / "nexus" / "changelog-nexus.txt").read_text(encoding="utf-8")
+        self.assertEqual(len(out.splitlines()), 3)
+        self.assertNotIn("\n\n", out)
+
     def test_receipt_with_wrong_entries_is_named(self):
         from f4forge import deploy
         p = write(self.tmp / "r.json", json.dumps({"files": {"a.txt": 5}}))

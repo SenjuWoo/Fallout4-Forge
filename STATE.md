@@ -1,6 +1,6 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.3.0. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Version: 0.3.1. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
 - Releases: v0.3.0 (commit 09a0e2f, asset Fallout4-Forge-0.3.0-source.zip sha256
   aa93224d7f084a179810d4ebac9103166ea1bd044843df9e9ab8410b9c9e9556, with manifest, receipt and a build provenance
   attestation). Commits after the tag: release script pins the archive time zone to UTC; evidence in PLAN/STATE.
@@ -79,6 +79,8 @@ file; `f4forge game` must read runtime 1.11.240.0. Candidates for the next versi
 
 ## Log
 
+- 2026-12-04 0.3.1: `nexus page` writes `changelog-nexus.txt`, one line per change (Nexus and Vortex bullet every
+  line break; fact nexus.changelog_format).
 - 2026-11-15 0.1.0 and 0.1.1 built, published, verified.
 - 2026-11-25 presentation pass (README, images).
 - 2026-12-01 0.1.3, 0.1.4, 0.2.0.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 - 2026-12-04
+
+- `nexus page` also writes `changelog-nexus.txt`: the current version's changes in the shape the Nexus changelog box
+  needs. Nexus and Vortex turn every line break into a bullet, so each change is one line - wrapped lines and
+  sub-bullets are folded in, blank lines and list markers are dropped, and group names (Fixed, Added) become a
+  prefix instead of a bullet of their own.
+- The release script builds the archive in UTC, so a release zip can be rebuilt byte for byte in any time zone.
+
 ## 0.3.0 - 2026-12-03
 
 Quality release: every promise checked against the code, hostile input handled, writes confined.
