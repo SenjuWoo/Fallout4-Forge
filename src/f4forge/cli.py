@@ -24,7 +24,8 @@ class ForgeParser(argparse.ArgumentParser):
         import difflib
         import re
         hint = ""
-        m = re.search(r"invalid choice: '([^']*)' \(choose from (.*)\)", message)
+        # Python 3.15 puts its own "maybe you meant" between the word and the list; accept both wordings.
+        m = re.search(r"invalid choice: '([^']*)'.*?\(choose from (.*)\)", message)
         if m:
             near = difflib.get_close_matches(m.group(1), re.findall(r"[\w-]+", m.group(2)), n=1)
             if near:
