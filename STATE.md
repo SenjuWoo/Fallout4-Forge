@@ -1,7 +1,8 @@
 # STATE - Fallout 4 Forge
 
 - Version: 0.3.1. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
-- Releases: v0.3.0 (commit 09a0e2f, asset Fallout4-Forge-0.3.0-source.zip sha256
+- Releases: v0.3.1 (commit fd1ed87, asset sha256 209c04dca037d37076c53a3fccb57d713774fc9b8f2f6d809e85539ff6170833; CI green, checksum and
+  attestation verified, rebuilt byte-identical, installed, doctor exit 0). v0.3.0 (commit 09a0e2f, asset Fallout4-Forge-0.3.0-source.zip sha256
   aa93224d7f084a179810d4ebac9103166ea1bd044843df9e9ab8410b9c9e9556, with manifest, receipt and a build provenance
   attestation). Commits after the tag: release script pins the archive time zone to UTC; evidence in PLAN/STATE.
   Previous: v0.2.0 (commit 2921264, asset sha256
