@@ -69,8 +69,6 @@ file; `f4forge game` must read runtime 1.11.240.0. Candidates for the next versi
 - Blender stale-output check and the installer's skill-backup pruning and `-RemoveHome` stop are covered by mocks
   or parse checks only.
 - commonlibf4 pin is one commit range behind upstream; pins move only through `tools pin` and the native CI job.
-- Two folders in the tools root belong to pins that moved before 0.3.0 and are not in the receipt (PyNifly 30.3.0,
-  Collective Modding Toolkit 0.6.3); the forge never deletes what it does not own.
 - Python 3.10 is past its end of life but still passes CI; `requires-python` stays at 3.10 until it stops passing.
 - A third-party FOMOD is not exercised (none on this PC); the MCP server spawned by a desktop client is not
   measured; animation (HKX) and interface (SWF) are knowledge-only; Creation Kit jobs and CKPE deployment are dry
