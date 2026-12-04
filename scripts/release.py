@@ -31,7 +31,10 @@ PIN_FILES = ("tools.lock.json", "workers/F4Forge.Records/packages.lock.json", "p
 
 
 def git(*args: str) -> bytes:
-    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True).stdout
+    # git archive writes the commit time into the zip in the local time zone; UTC makes the bytes the same on
+    # every machine (the release runner is UTC), so anyone can rebuild a release asset and compare.
+    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, capture_output=True,
+                          env={**os.environ, "TZ": "UTC"}).stdout
 
 
 def sha256(data: bytes) -> str:

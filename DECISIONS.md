@@ -98,3 +98,6 @@ Settled during planning (PLAN.md, D1-D15). Not reopened by the build.
 - B27 (0.3.0 U26) Release assets come from `scripts/release.py` (zip built twice, SHA-256, manifest, receipt);
   the workflow adds a signed build provenance attestation. An SBOM is not shipped: the release is source only,
   and the manifest lists the pins of both lock files.
+- B28 (after v0.3.0) `git archive` writes the commit time into the zip in the local time zone, so a rebuild off
+  the UTC runner differed from the asset at the timestamp bytes. `scripts/release.py` now runs git with TZ=UTC;
+  the v0.3.0 asset (built on a UTC runner) is reproduced byte for byte that way.

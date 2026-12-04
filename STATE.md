@@ -1,8 +1,9 @@
 # STATE - Fallout 4 Forge
 
 - Version: 0.3.0. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
-- Releases: v0.3.0 is the tag on the commit that set this version; its asset hash is in the release's `.sha256`
-  file (`gh release view v0.3.0`), with a manifest, a receipt and a build provenance attestation.
+- Releases: v0.3.0 (commit 09a0e2f, asset Fallout4-Forge-0.3.0-source.zip sha256
+  aa93224d7f084a179810d4ebac9103166ea1bd044843df9e9ab8410b9c9e9556, with manifest, receipt and a build provenance
+  attestation). Commits after the tag: release script pins the archive time zone to UTC; evidence in PLAN/STATE.
   Previous: v0.2.0 (commit 2921264, asset sha256
   25221de8609cd71320fc432f006521ccbe90189a439d110ed0c694b364f81ce4). Older releases: `gh release list`.
 - Phase: PLAN.md (0.3.0 quality upgrade, U01-U36) complete. Earlier work orders: docs/PLAN-ARCHIVE.md.
@@ -46,7 +47,9 @@ file; `f4forge game` must read runtime 1.11.240.0. Candidates for the next versi
 | Papyrus | official compiler and Caprica compile the smoke script (relative and absolute paths) |
 | Release build | `scripts/release.py` twice: identical zip and manifest |
 | Independent review | a verifier pass with about 190 hostile-input probes; its findings are PLAN.md U37 |
-| CI / release / alerts | recorded in PLAN.md U36 after the tag |
+| CI | 13/13 jobs green on 09a0e2f (tests on ubuntu + windows for Python 3.10, 3.13, 3.14, 3.15; templates, worker, papyrus, native, install) |
+| Release | asset downloaded, SHA-256 and attestation verified, rebuilt locally byte-identical, installed into a throwaway home (selftest and verify --quick exit 0); live install + doctor exit 0 |
+| Alerts | Dependabot 0, code scanning 0, secret scanning 0 open (2026-12-03) |
 | Load / gameplay | NOT RUN (the forge never claims these) |
 
 ## Gaps and open items
