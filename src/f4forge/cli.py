@@ -276,8 +276,8 @@ def cmd_fomod(args):
         return r, (0 if r["ok"] else 1)
     try:
         plan = load_json(Path(args.target))
-    except (OSError, ValueError) as e:
-        raise ForgeError(f"cannot read the plan {args.target}: {e}", "a FOMOD plan is a JSON file")
+    except (OSError, ValueError, RecursionError) as e:
+        raise ForgeError(f"cannot read the plan {args.target}: {e or type(e).__name__}", "a FOMOD plan is a JSON file")
     if args.action == "check":
         errs = fomod.validate_plan(plan)
         return {"plan": args.target, "ok": not errs, "errors": errs, "schema": fomod.PLAN_SCHEMA}, (0 if not errs else 1)
@@ -329,6 +329,16 @@ def _project_plugin_target(args):
     from .project import find_project, load_manifest, plugin_build_path
     root = find_project(getattr(args, "project", None))
     return plugin_build_path(root, load_manifest(root)), root
+
+
+def _guard_out(args):
+    """Every command's --out is checked in one place: only deploy, undeploy and ck write into the game folder,
+    Data or mod-manager staging. Handlers with other write arguments (--target) call the guard themselves."""
+    out = getattr(args, "out", None)
+    if not out or args.fn in (cmd_deploy, cmd_undeploy, cmd_ck):
+        return
+    from .guards import guard_write_target
+    guard_write_target(out, _game_or_none(getattr(args, "game", None)))
 
 
 def _guard_patch_target(target, game_root):
@@ -535,7 +545,13 @@ def cmd_material(args):
     if args.action == "build":
         if not args.out:
             raise ForgeError("material build needs --out <file.bgsm|.bgem>", "f4forge material build m.json --out m.bgsm")
-        doc = _json.loads(Path(args.target).read_text(encoding="utf-8"))
+        try:
+            doc = _json.loads(Path(args.target).read_text(encoding="utf-8-sig"))
+        except (ValueError, RecursionError) as e:
+            raise ForgeError(f"{args.target} is not valid JSON: {e}", "f4forge material show <file.bgsm> prints the expected shape")
+        if not isinstance(doc, dict) or not isinstance(doc.get("Type"), str):
+            raise ForgeError(f"{args.target} is not a material: a JSON object with a Type is expected",
+                             "f4forge material show <file.bgsm> prints the expected shape")
         data = bgsm.build(doc)
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_bytes(data)
@@ -1243,6 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parser().parse_args(argv)
         pretty = bool(getattr(args, "pretty", False))
+        _guard_out(args)
         result, code = args.fn(args)
         emit(result, pretty)
     except ForgeError as e:

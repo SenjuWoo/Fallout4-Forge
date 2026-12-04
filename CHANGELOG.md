@@ -12,8 +12,8 @@ Quality release: every promise checked against the code, hostile input handled, 
   `ck ckpe-install` twice keeps the first originals; in-place copies replace a file instead of writing through a
   hardlink into mod-manager staging; `--enable-plugin` keeps the encoding of plugins.txt, writes it atomically and
   `undeploy` removes the line it added.
-- Guards: `records new|override`, `fomod build|test-install`, `package`, `new` and `framework build` refuse a target
-  inside the game folder, Data or staging. BA2 extract and FOMOD installs refuse `..`, alternate streams, device
+- Guards: every command's `--out` and every plugin target is refused inside the game folder, Data or staging;
+  only `deploy` and `ck` write there. BA2 extract and FOMOD installs refuse `..`, alternate streams, device
   names and names that differ only in case. The Papyrus decompile route no longer writes outside its cache.
 - Corrupt input is a named failure, not a hang or a crash: DDS mip counts, BA2 file counts and inflate sizes,
   plugin records past the end of the file, truncated PEX, NIF, PE and TES4 headers, bad BGSM and voice values.

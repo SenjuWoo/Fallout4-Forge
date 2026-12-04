@@ -103,6 +103,27 @@ def _dep_xml(dep: dict, indent: str) -> str:
 def _shape_errors(plan: dict) -> list[str]:
     """Type checks for every value from_plan reads, so a malformed plan is a list of problems, not a crash."""
     errs = []
+    # Values that reach the XML as written: text without control characters (XML 1.0 forbids them), whole-number
+    # priorities, And/Or operators. Walked without recursion; a plan nested past any real installer is refused.
+    stack = [(plan, 0)]
+    while stack and len(errs) < 20:
+        v, depth = stack.pop()
+        if depth > 32:
+            return ["the plan is nested deeper than any installer (32 levels)"]
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if k == "priority" and (isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 2 ** 31 - 1):
+                    errs.append(f"priority {x!r} must be a whole number from 0")
+                if k == "operator" and x not in (None, "And", "Or"):
+                    errs.append(f"operator {x!r} must be And or Or")
+                stack.append((k, depth + 1))
+                stack.append((x, depth + 1))
+        elif isinstance(v, list):
+            stack.extend((x, depth + 1) for x in v)
+        elif isinstance(v, str) and any(ord(ch) < 32 and ch not in "\t\n\r" for ch in v):
+            errs.append(f"text {v[:40]!r} holds a control character")
+    if errs:
+        return errs
 
     def is_list_of_dicts(v):
         return v is None or (isinstance(v, list) and all(isinstance(x, dict) for x in v))

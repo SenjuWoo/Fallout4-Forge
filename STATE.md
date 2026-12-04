@@ -1,7 +1,8 @@
 # STATE - Fallout 4 Forge
 
 - Version: 0.3.0. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
-- Releases: RELEASE_LINE
+- Releases: v0.3.0 is the tag on the commit that set this version; its asset hash is in the release's `.sha256`
+  file (`gh release view v0.3.0`), with a manifest, a receipt and a build provenance attestation.
   Previous: v0.2.0 (commit 2921264, asset sha256
   25221de8609cd71320fc432f006521ccbe90189a439d110ed0c694b364f81ce4). Older releases: `gh release list`.
 - Phase: PLAN.md (0.3.0 quality upgrade, U01-U36) complete. Earlier work orders: docs/PLAN-ARCHIVE.md.
@@ -35,7 +36,17 @@ file; `f4forge game` must read runtime 1.11.240.0. Candidates for the next versi
 
 | Tier | Result |
 |---|---|
-EVIDENCE_ROWS
+| Gate | `f4forge verify`: 16 checks pass, 0 fail, 0 degraded, about 90 s; `verify --quick`: 10 pass, under 1 s |
+| Offline tests | 223 tests (1 skipped on this PC), about 85 s; 0.2.0 had 148 in 140-148 s |
+| Installed truth | runtime 1.11.240.0, F4SE 0.7.9 matching, Creation Kit 1.11.246.0 |
+| Archives | 643/643 installed archives verify; 967,744 entry names: none rejected by the new name rules |
+| Materials | 26081 binary materials byte-identical; 46 JSON-text read |
+| Plugins | 555 plugins: 120,065 compressed records inflate to their declared size |
+| Records | worker (.NET 10) find in Fallout4.esm; index 467,602 records / 759,643 assets; leveled merge equals the installed Bashed Patch on 167/167 shared lists |
+| Papyrus | official compiler and Caprica compile the smoke script (relative and absolute paths) |
+| Release build | `scripts/release.py` twice: identical zip and manifest |
+| Independent review | a verifier pass with about 190 hostile-input probes; its findings are PLAN.md U37 |
+| CI / release / alerts | recorded in PLAN.md U36 after the tag |
 | Load / gameplay | NOT RUN (the forge never claims these) |
 
 ## Gaps and open items

@@ -31,6 +31,16 @@ def _ini_keys(path: Path) -> set[str] | None:
 
 
 def validate(folder: Path, load_order: set[str] | None = None) -> dict:
+    """Findings for one MCM config folder. A value of the wrong JSON type anywhere is one finding, not a crash."""
+    try:
+        return _validate(folder, load_order)
+    except (AttributeError, TypeError, KeyError) as e:
+        return {"folder": str(folder), "ok": False, "warnings": [], "errors": [{
+            "code": "MCM-SHAPE", "message": f"a value has the wrong JSON type ({e})",
+            "fix": "config.json and keybinds.json are objects; content, pages and keybinds are lists of objects"}]}
+
+
+def _validate(folder: Path, load_order: set[str] | None = None) -> dict:
     """Validate one MCM/Config/<Mod> folder."""
     r = rules()
     folder = Path(folder)

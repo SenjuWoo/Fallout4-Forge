@@ -40,7 +40,8 @@ def _read_receipt(p: Path) -> dict:
         rec, why = None, str(e)
     else:
         why = "not a deploy receipt"
-    if not isinstance(rec, dict) or not isinstance(rec.get("files"), dict):
+    if (not isinstance(rec, dict) or not isinstance(rec.get("files"), dict)
+            or not all(isinstance(v, dict) for v in rec["files"].values())):
         raise ForgeError(f"deploy receipt {p} cannot be read ({why})",
                          f"restore it from a backup; or delete {p} and run f4forge deploy --force --approve "
                          "(the files it listed then count as not deployed by this project)")

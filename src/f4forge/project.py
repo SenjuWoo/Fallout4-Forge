@@ -36,9 +36,13 @@ def find_project(explicit: str | None = None) -> Path:
 
 def load_manifest(root: Path) -> dict:
     try:
-        return load_json(root / MANIFEST)
+        m = load_json(root / MANIFEST)
     except (OSError, ValueError) as e:
         raise ForgeError(f"{MANIFEST} unreadable: {e}", f"fix {root / MANIFEST}")
+    if not isinstance(m, dict) or not all(isinstance(m.get(k), str) and m[k] for k in ("id", "version")):
+        raise ForgeError(f"{MANIFEST} is not a project manifest: an object with a text id and version is expected",
+                         f"fix {root / MANIFEST} (f4forge new writes a valid one)")
+    return m
 
 
 def plugin_name(manifest: dict) -> str:

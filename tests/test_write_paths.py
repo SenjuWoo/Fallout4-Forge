@@ -550,5 +550,50 @@ class InstallerScriptTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class EveryWriterGuardedTests(WriteBase):
+    """--out of any command but deploy/ck is refused inside the game; malformed inputs are named, never exit 3."""
+
+    def test_out_inside_the_game_is_refused_by_every_writer(self):
+        src = write(self.tmp / "a.txt", "hi")
+        data = self.game / "Data"
+        before = sorted(p.name for p in data.iterdir()) if data.is_dir() else []
+        for argv in (["ba2", "pack", str(src), "--out", str(data / "o.ba2")],
+                     ["ba2", "pack", str(src), "--out", str(self.game / "DATA" / ".." / "Data" / "o.ba2")],
+                     ["audio", "unfuz", str(src), "--out", str(data / "u")],
+                     ["material", "show", str(src), "--out", str(data / "m.json")],
+                     ["tex", "convert", str(src), "--out", str(data / "t")],
+                     ["native", "new", "X", "--out", str(self.game / "x")]):
+            code, out = run_cli(*argv)
+            self.assertEqual(code, 2, (argv, out))
+            self.assertIn("is inside", out["error"])
+        self.assertEqual(sorted(p.name for p in data.iterdir()) if data.is_dir() else [], before)
+        self.assertFalse((self.game / "x").exists())
+
+    def test_malformed_inputs_are_named(self):
+        bad = write(self.tmp / "m.json", "{not json")
+        self.assertEqual(run_cli("material", "build", str(bad), "--out", str(self.tmp / "m.bgsm"))[0], 2)
+        write(bad, "[1]")
+        self.assertEqual(run_cli("material", "build", str(bad), "--out", str(self.tmp / "m.bgsm"))[0], 2)
+        for doc in ("[1]", '"x"', "null", '{"modName": "M", "content": "x"}', '{"modName": "M", "content": [1]}'):
+            write(self.tmp / "M" / "config.json", doc)
+            code, out = run_cli("mcm", str(self.tmp / "M"))
+            self.assertEqual(code, 1, (doc, out))
+        for bit in ('"priority": "abc"', '"priority": null', '"destination": "a\\u0001b"'):
+            plan = write(self.tmp / "f.json", '{"schema": "f4forge-fomod-plan/1", "name": "x", "required": '
+                                              '[{"source": "a.txt", %s}]}' % bit)
+            self.assertEqual(run_cli("fomod", "check", str(plan))[0], 1, bit)
+            self.assertEqual(run_cli("fomod", "build", str(plan), "--source", str(self.tmp), "--out",
+                                     str(self.tmp / "x.zip"))[0], 2, bit)
+        write(self.tmp / "p" / "f4forge.json", "[]")
+        for argv in (["check"], ["bump", "patch"], ["package"]):
+            self.assertEqual(run_cli(*argv, "--project", str(self.tmp / "p"))[0], 2, argv)
+
+    def test_receipt_with_wrong_entries_is_named(self):
+        from f4forge import deploy
+        p = write(self.tmp / "r.json", json.dumps({"files": {"a.txt": 5}}))
+        with self.assertRaises(ForgeError):
+            deploy._read_receipt(p)
+
+
 if __name__ == "__main__":
     unittest.main()
