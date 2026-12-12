@@ -1,6 +1,6 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.3.2. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Version: 0.3.3. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
 - Releases: v0.3.2 (commit 160c677, asset Fallout4-Forge-0.3.2-source.zip sha256 29591762fdde276c639b7da16f9b0d4caadb0786a607b3cc60430a3c2c97749c;
   CI 13/13 green on that commit, release workflow green, checksum and attestation verified, rebuilt byte-identical,
   downloaded zip smoked (selftest, verify --quick, bridge --check exit 0), installed, doctor exit 0). v0.3.1 (commit fd1ed87, asset sha256 209c04dca037d37076c53a3fccb57d713774fc9b8f2f6d809e85539ff6170833; CI green, checksum and
@@ -28,6 +28,14 @@ file; `f4forge game` must read runtime 1.11.240.0. Candidates for the next versi
 
 ## Done
 
+- 2026-12-12 0.3.3 AGENTS.md sync (docs + version mirrors only, no code change): the 0.3.2 agent contract spelled
+  out for repo agents - `--json` everywhere and exit codes, the `doctor`/`plan`/`knowledge` cold start and
+  `capabilities <command>`, `forge_mcp.py` bridge registration, tools and `--check`, the typed `f4forge mcp`
+  server, bare-checkout `f4forge.cmd`; skill, bundle hand-off and lesson-inbox added as sources of truth; the
+  agent-contract test and the skipped/degraded rule in the loop; the evidence-tier claim ceiling and
+  knowledge-only areas in the boundaries; the release step now requires Dependabot/code-scanning/secret-scanning
+  at 0 open and a byte-identical local rebuild. Gate: `f4forge verify --quick` 10 pass, 0 fail, 0 degraded
+  (0.5 s); agent-contract 4 tests and hygiene/skill/bundle-row 6 tests pass (1 skipped: bundle validator absent).
 - 2026-12-12 0.3.2 AI-first contract (PLAN.md A01-A04): `--json` accepted on every command (dropped, except after
   `--` where it is a positional value); root `forge_mcp.py` lean MCP bridge (plan, capabilities, doctor, run) as the
   surface to register, typed `f4forge mcp` server unchanged; `capabilities <command>` prints one entry (~3 KB)
@@ -90,6 +98,8 @@ file; `f4forge game` must read runtime 1.11.240.0. Candidates for the next versi
 
 ## Log
 
+- 2026-12-12 0.3.3: AGENTS.md synced with the 0.3.2 agent contract; version bump only (docs), no code change.
+  Pushed; the tag follows green CI on the evidence commit.
 - 2026-12-12 0.3.2 released: tag v0.3.2 at 160c677; assets downloaded, SHA-256 and attestation verified, local
   rebuild byte-identical, shipped zip smoked from a throwaway home (exit 0 on selftest, verify --quick, bridge).
 - 2026-12-12 0.3.2: AI-first contract (fleet shape from the finished forges): `--json` everywhere, `forge_mcp.py`

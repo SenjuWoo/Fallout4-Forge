@@ -5,7 +5,7 @@ description: Make, edit, patch, check, package and ship Fallout 4 mods with the 
 
 # Fallout 4 Forge
 
-Version: 0.3.2
+Version: 0.3.3
 
 Every command prints JSON (`--json` accepted). Exit 0 ok, 1 findings, 2 named failure (read `fix`), 3 forge bug.
 

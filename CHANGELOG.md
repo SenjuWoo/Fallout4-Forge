@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.3 - 2026-12-12
+
+Agent instructions synced with the 0.3.2 contract. No code or behavior change.
+
+- `AGENTS.md` now spells out the agent contract the 0.3.2 update shipped: `--json` accepted on every command
+  (after `--` it stays a positional value), exit codes 0/1/2/3, `capabilities <command>` for one command instead
+  of the full listing, the `doctor`/`plan`/`knowledge` cold start, the `forge_mcp.py` bridge tools and its
+  `--check` self-test, the unchanged typed `f4forge mcp` server, and the bare-checkout `f4forge.cmd` route. It
+  also names the skill, bundle hand-off and lesson-inbox sources of truth, puts the shared agent-contract test
+  in the loop, adds the evidence-tier claim ceiling, and requires the Dependabot/code-scanning/secret-scanning
+  check before a release is called done.
+
 ## 0.3.2 - 2026-12-12
 
 AI-first contract, the same shape the other finished forges shipped: every command takes `--json`, `capabilities`
