@@ -68,10 +68,10 @@ surface and the flag agents pass to every forge.
 
 | ID | Task | Status | Depends on | Verify | Evidence |
 |---|---|---|---|---|---|
-| A01 | `--json` accepted on every command in any position and dropped (output is always JSON); after `--` it stays a positional value | complete | - | cmd:python -m unittest tests.test_f4forge.RoutingTests.test_json_flag_accepted_everywhere tests.test_agent_contract | exit=0 |
-| A02 | root `forge_mcp.py`: stdlib-only stdio bridge, four tools (f4forge_plan, f4forge_capabilities, f4forge_doctor, f4forge_run); the typed `f4forge mcp` server unchanged | complete | - | cmd:python -m unittest tests.test_agent_contract; cmd:python forge_mcp.py --check | exit=0 (45 commands indexed) |
-| A03 | `capabilities <command>` prints only that command's entry; unknown name exits 2 naming it | complete | - | cmd:python -m unittest tests.test_f4forge.RoutingTests.test_capabilities_one_command tests.test_f4forge.RoutingTests.test_capabilities_equals_parser | exit=0 |
-| A04 | version 0.3.2 in every mirror (init, CHANGELOG, STATE, skill, companion), README/AGENTS/skill describe the bridge; full gate | complete | A01-A03 | cmd:f4forge verify | see STATE.md |
+| A01 | `--json` accepted on every command in any position and dropped (output is always JSON); after `--` it stays a positional value | complete | - | cmd:python -m unittest tests.test_f4forge.RoutingTests.test_json_flag_accepted_everywhere tests.test_agent_contract | cmd:python -m unittest tests.test_f4forge.RoutingTests.test_json_flag_accepted_everywhere tests.test_agent_contract @ d247490 exit=0 |
+| A02 | root `forge_mcp.py`: stdlib-only stdio bridge, four tools (f4forge_plan, f4forge_capabilities, f4forge_doctor, f4forge_run); the typed `f4forge mcp` server unchanged | complete | - | cmd:python -m unittest tests.test_agent_contract; cmd:python forge_mcp.py --check | cmd:python -m unittest tests.test_agent_contract @ d247490 exit=0 (4 tests); cmd:python forge_mcp.py --check @ d247490 exit=0 (45 commands indexed) |
+| A03 | `capabilities <command>` prints only that command's entry; unknown name exits 2 naming it | complete | - | cmd:python -m unittest tests.test_f4forge.RoutingTests.test_capabilities_one_command tests.test_f4forge.RoutingTests.test_capabilities_equals_parser | cmd:python -m unittest tests.test_f4forge.RoutingTests.test_capabilities_one_command tests.test_f4forge.RoutingTests.test_capabilities_equals_parser @ d247490 exit=0; `capabilities records` is 3,191 bytes (full listing 25,033) |
+| A04 | version 0.3.2 in every mirror (init, CHANGELOG, STATE, skill, companion), README/AGENTS/skill describe the bridge; full gate | complete | A01-A03 | cmd:f4forge verify | cmd:f4forge verify @ d247490 exit=0 (16 pass, 0 fail, 0 degraded, 82 s; suite 230 tests, 1 skipped); index rebuilt first (556 plugins) |
 
 ## Decisions
 
