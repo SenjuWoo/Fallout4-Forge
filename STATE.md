@@ -31,7 +31,8 @@ file; `f4forge game` must read runtime 1.11.240.0. Candidates for the next versi
   surface to register, typed `f4forge mcp` server unchanged; `capabilities <command>` prints one entry (~3 KB)
   instead of the full ~25 KB listing; shared cross-forge agent-contract test in the suite. Gate: `f4forge verify`
   16 pass, 0 fail, 0 degraded (82 s; 230 tests, 1 skipped); index rebuilt for the current load order (556 plugins,
-  467,614 records). Unreleased: no tag yet (last release v0.3.1).
+  467,614 records). CI 13/13 green on f1abc28, CodeQL success, Dependabot/code-scanning/secret-scanning 0 open;
+  installed (skill synced to the provider folders, doctor exit 0). Unreleased: no tag yet (last release v0.3.1).
 - 2026-12-03 0.3.0 quality upgrade (PLAN.md U01-U36): one gate (`verify`), write paths confined and receipts made
   durable, hostile input handled in every reader, records overrides and the leveled merge corrected (167/167 lists
   equal to the installed Bashed Patch), worker on .NET 10, release assets with manifest, receipt and provenance,
