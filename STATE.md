@@ -1,8 +1,10 @@
 # STATE - Fallout 4 Forge
 
 - Version: 0.3.3. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
-- Releases: v0.3.3 (commit c41885e, AGENTS.md sync, docs only; CI 13/13 green on that commit and CodeQL green,
-  Dependabot/code-scanning/secret-scanning 0 open; tagged at the evidence commit, asset sha256 in Log). v0.3.2 (commit 160c677, asset Fallout4-Forge-0.3.2-source.zip sha256 29591762fdde276c639b7da16f9b0d4caadb0786a607b3cc60430a3c2c97749c;
+- Releases: v0.3.3 (commit 907efa2, asset Fallout4-Forge-0.3.3-source.zip sha256 e6a4e5070f51b244fcb8ef54c8ae9b3b770f9f7aee6869dfd627645e0a2081e8;
+  CI 13/13 green on c41885e and on 907efa2, CodeQL green, Dependabot/code-scanning/secret-scanning 0 open, release
+  workflow green, checksum and attestation verified, rebuilt byte-identical, downloaded zip smoked (verify
+  --quick, bridge --check, --version exit 0), installed, doctor exit 0). v0.3.2 (commit 160c677, asset Fallout4-Forge-0.3.2-source.zip sha256 29591762fdde276c639b7da16f9b0d4caadb0786a607b3cc60430a3c2c97749c;
   CI 13/13 green on that commit, release workflow green, checksum and attestation verified, rebuilt byte-identical,
   downloaded zip smoked (selftest, verify --quick, bridge --check exit 0), installed, doctor exit 0). v0.3.1 (commit fd1ed87, asset sha256 209c04dca037d37076c53a3fccb57d713774fc9b8f2f6d809e85539ff6170833; CI green, checksum and
   attestation verified, rebuilt byte-identical, installed, doctor exit 0). v0.3.0 (commit 09a0e2f, asset Fallout4-Forge-0.3.0-source.zip sha256
@@ -99,6 +101,10 @@ file; `f4forge game` must read runtime 1.11.240.0. Candidates for the next versi
 
 ## Log
 
+- 2026-12-12 0.3.3 released: tag v0.3.3 at 907efa2; assets downloaded, SHA-256
+  (e6a4e5070f51b244fcb8ef54c8ae9b3b770f9f7aee6869dfd627645e0a2081e8) and attestation verified, local rebuild
+  byte-identical (cmp clean), shipped zip smoked (verify --quick, bridge --check, --version 0.3.3 exit 0),
+  installed from the checkout (skill synced into the AI tools found), doctor exit 0.
 - 2026-12-12 0.3.3: AGENTS.md synced with the 0.3.2 agent contract; version bump only (docs), no code change.
   CI 13/13 green on c41885e (run 48941588652) and CodeQL green; Dependabot/code-scanning/secret-scanning 0 open;
   this evidence commit carries the tag.
