@@ -605,6 +605,26 @@ class RoutingTests(Base):
         self.assertEqual(names, list(cli.subcommands(cli.parser())))
         self.assertEqual(len(names), len(set(names)))
 
+    def test_capabilities_one_command(self):
+        # The full listing is ~25 KB; an agent that needs one command's options asks for just that entry.
+        code, out = run_cli("capabilities", "records")
+        self.assertEqual(code, 0)
+        self.assertEqual([c["command"] for c in out["commands"]], ["records"])
+        self.assertTrue(out["commands"][0]["args"])
+        code, out = run_cli("capabilities", "no-such-command-xyz")
+        self.assertEqual(code, 2)
+        self.assertIn("no-such-command-xyz", out["error"])
+
+    def test_json_flag_accepted_everywhere(self):
+        # Output is always JSON; agents pass --json to every forge, so it is accepted and dropped anywhere.
+        for argv in (("capabilities", "--json"), ("--json", "capabilities"),
+                     ("plan", "make a new weapon mod", "--json")):
+            code, out = run_cli(*argv)
+            self.assertEqual(code, 0, (argv, out))
+        self.assertEqual(cli._without_json_flag(["--json", "doctor", "--json"]), ["doctor"])
+        # After --, --json is a positional value (a mod literally named that), not a flag.
+        self.assertEqual(cli._without_json_flag(["plan", "--", "--json"]), ["plan", "--", "--json"])
+
     def test_route_commands_exist(self):
         cmds = set(cli.subcommands(cli.parser()))
         for r in knowledge.load("routes.json")["routes"]:

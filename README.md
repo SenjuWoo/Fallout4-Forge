@@ -24,7 +24,7 @@ frameworks next to them. Tools come from a pinned, hash-checked tool set.
 - **Archives and assets, checked.** BA2 read and write (GNRL and DX10) matching vanilla hashing and chunk layout, texconv presets by texture role, byte-exact BGSM/BGEM, NIF reference checks, Blender import/export through PyNifly, and FUZ/XWM/LIP voice files.
 - **Framework configs validated.** MCM, RobCo Patcher, Base Object Swapper, LooksMenu presets, BodySlide XML and INI files, plus a CommonLibF4 template for native F4SE plugins.
 - **Safe test installs.** The game folder, mod-manager staging, saves and INIs are read-only. Only `deploy` and `ck` write into the game, each a dry run until `--approve`; every other writer refuses a target inside the game or staging. `deploy` and `ck ckpe-install` keep a receipt and backups and have an undo (`undeploy`, `ck ckpe-uninstall`); Creation Kit jobs record what they ran and which files changed.
-- **JSON everywhere.** Every command prints one JSON object with exit codes 0 ok, 1 findings, 2 a named failure with a fix, 3 a forge bug, and `--pretty` indents it.
+- **JSON everywhere.** Every command prints one JSON object with exit codes 0 ok, 1 findings, 2 a named failure with a fix, 3 a forge bug, and `--pretty` indents it; `--json` is accepted too (output is always JSON).
 
 ![Terminal: f4forge game reads runtime 1.11.240.0 (Anniversary line), F4SE 0.7.9 with a matching runtime DLL, the Address Library bin for this runtime, the record counts of Fallout4.esm and the official DLC masters, and Creation Kit 1.11.246.0; f4forge doctor reports toolchain, game, payload, tools and worker ok](docs/presentation/screenshot-game.png)
 
@@ -83,7 +83,7 @@ f4forge deploy            # dry run; add --approve to copy into the game
 | Archives and assets | `ba2 list\|extract\|verify\|pack`, `tex inspect\|convert`, `material show\|build\|verify`, `nif info\|refs`, `mesh import\|export\|roundtrip`, `audio voice\|encode\|lip\|fuz\|unfuz` |
 | Frameworks | `framework build <plan>` (RobCo Patcher INIs, Base Object Swapper `_SWAP.ini`, MCM menus), `mcm`, `validate-config` (RobCo Patcher, Base Object Swapper, LooksMenu, BodySlide, INI), `native new\|build\|check` (CommonLibF4) |
 | FOMOD | `fomod check\|build <plan>` (steps, groups, flags, conditional installs), `fomod test-install <zip> --choose <option>` (installs into a sandbox and inspects the result) |
-| MCP | `mcp` (stdio server: one tool per command, or `--surface compact`), `mcp config` (client entries), `mcp tools` |
+| MCP | `forge_mcp.py` (stdio bridge: plan, capabilities, doctor, run - register this), `mcp` (typed server: one tool per command, or `--surface compact`), `mcp config` (client entries), `mcp tools` |
 | Creation Kit | `ck info\|precombine\|previs\|facegen\|ckpe-install` (dry run until `--approve`) |
 | Logs and Nexus | `logs`, `explain "<error>"`, `nexus mod <id>`, `nexus find <name>`, `nexus page` |
 | Tools, worker, settings | `tools status`, `tools sync --approve`, `worker build`, `config --set key=value` |

@@ -44,14 +44,17 @@ def cmd_doctor(args):
 
 
 def cmd_capabilities(args):
-    return capabilities(), 0
+    return capabilities(args.command), 0
 
 
-def capabilities() -> dict:
-    """Generated from the parser, never a hand-kept list."""
+def capabilities(command: str | None = None) -> dict:
+    """Generated from the parser, never a hand-kept list. With a command name, only that command's entry:
+    the full listing is ~25 KB, which an agent rarely needs whole."""
     p = parser()
     cmds = []
     for name, sub in subcommands(p).items():
+        if command is not None and name != command:
+            continue
         opts = []
         for a in sub._actions:
             if a.dest in ("help", "pretty", "game"):
@@ -60,8 +63,10 @@ def capabilities() -> dict:
                          "required": bool(a.required) or not a.option_strings,
                          "choices": list(a.choices) if a.choices else None, "help": a.help or ""})
         cmds.append({"command": name, "help": sub.description or "", "args": opts})
+    if command is not None and not cmds:
+        raise ForgeError(f"unknown command {command!r}", "f4forge capabilities (every command) or one name, e.g. records")
     return {"forge": "Fallout 4 Forge", "version": __version__, "commands": cmds,
-            "global": ["--game <folder>", "--pretty"], "exit_codes": EXIT_CODES}
+            "global": ["--game <folder>", "--pretty", "--json (accepted; output is always JSON)"], "exit_codes": EXIT_CODES}
 
 
 def subcommands(p: argparse.ArgumentParser) -> dict:
@@ -964,7 +969,8 @@ def parser() -> argparse.ArgumentParser:
         return sp
 
     add("doctor", cmd_doctor, "health in sections: toolchain, game, payload, tools, worker")
-    add("capabilities", cmd_capabilities, "list commands and arguments (generated from the parser)")
+    add("capabilities", cmd_capabilities, "list commands and arguments (generated from the parser)").add_argument(
+        "command", nargs="?", help="one command name: only that command's entry")
     add("selftest", cmd_selftest, "offline self-test in a temp folder: data, topics, routing, BA2, materials, scaffold/check/package")
     s = add("verify", cmd_verify, "every check in one run, ending with a failures list (check, file, cause): doctor, "
             "knowledge, version mirrors, tool lock, selftest, then the test suite, worker, compilers, archives, index "
@@ -1248,8 +1254,21 @@ _OS_WHY = {FileNotFoundError: "not found", IsADirectoryError: "is a folder where
            PermissionError: "access denied (open in another program, read-only, or a folder where a file was expected)"}
 
 
+def _without_json_flag(argv: list[str]) -> list[str]:
+    """Output is always JSON, so accept the --json agents pass to every forge and drop it, wherever it sits.
+    A --json after -- is a positional value (a mod or plugin literally named that), not a flag, and stays."""
+    out, separated = [], False
+    for a in argv:
+        if a == "--":
+            separated = True
+        if a == "--json" and not separated:
+            continue
+        out.append(a)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else list(argv)
+    argv = _without_json_flag(sys.argv[1:] if argv is None else list(argv))
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):

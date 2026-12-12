@@ -57,6 +57,22 @@ A row is `complete` only when its Verify passes; Evidence is `cmd:<command> @ <s
 | U37 | independent review: `ba2 pack`, `audio`, `tex`, `material`, `papyrus`, `mesh`, `native new` wrote into the game with `--out`; exit 3 on malformed material JSON, FOMOD priorities and control characters, MCM values of the wrong type, a damaged project manifest or receipt | complete | - | cmd:python -m unittest tests.test_write_paths.EveryWriterGuardedTests | cmd:python -m unittest tests.test_write_paths @ 578d62f exit=0 (35 tests); cmd:f4forge verify @ 578d62f exit=0 (16 pass, 223 tests, 82 s) |
 | U36 | release 0.3.0: version, changelog, docs, skill, gate, push, CI green on the commit, tag, verify asset hashes, install, doctor | complete | U01-U35, U37 | cmd:gh release view v0.3.0; doctor exit 0 | cmd:gh run view 47233501347 @ 09a0e2f exit=0 (CI 13/13 jobs); cmd:gh release view v0.3.0 exit=0 (4 assets); cmd:sha256sum -c Fallout4-Forge-0.3.0-source.zip.sha256 exit=0 (aa93224d7f084a179810d4ebac9103166ea1bd044843df9e9ab8410b9c9e9556); cmd:gh attestation verify <zip> --repo SenjuWoo/Fallout4-Forge exit=0; local rebuild of v0.3.0 (TZ=UTC) byte-identical to the asset and manifest; zip installed into a throwaway home from an unpackaged terminal: install exit=0, selftest exit=0, verify --quick exit=0; live Install.ps1 + f4forge doctor exit=0; Dependabot, code scanning, secret scanning: 0 open |
 
+## 0.3.2 AI-first contract (2026-12-12)
+
+The upgrade the finished forges shipped on 2026-12-11 (Cyberpunk 0.8.2, Minecraft 1.15.2, Wallpaper 0.7.3, GTA,
+MonsterHunter, Video, Risk of Rain 2), adapted to Fallout 4 Forge, which already had JSON output, `capabilities`,
+`plan` and a generated MCP server. Baseline measured first: `--json` was a usage error on every command, the full
+capabilities listing was 24,888 bytes with no per-command filter, and the only MCP surface was the typed
+one-tool-per-command server (44 tools). The generated server stays; what was missing is the fleet-standard lean
+surface and the flag agents pass to every forge.
+
+| ID | Task | Status | Depends on | Verify | Evidence |
+|---|---|---|---|---|---|
+| A01 | `--json` accepted on every command in any position and dropped (output is always JSON); after `--` it stays a positional value | complete | - | cmd:python -m unittest tests.test_f4forge.RoutingTests.test_json_flag_accepted_everywhere tests.test_agent_contract | exit=0 |
+| A02 | root `forge_mcp.py`: stdlib-only stdio bridge, four tools (f4forge_plan, f4forge_capabilities, f4forge_doctor, f4forge_run); the typed `f4forge mcp` server unchanged | complete | - | cmd:python -m unittest tests.test_agent_contract; cmd:python forge_mcp.py --check | exit=0 (45 commands indexed) |
+| A03 | `capabilities <command>` prints only that command's entry; unknown name exits 2 naming it | complete | - | cmd:python -m unittest tests.test_f4forge.RoutingTests.test_capabilities_one_command tests.test_f4forge.RoutingTests.test_capabilities_equals_parser | exit=0 |
+| A04 | version 0.3.2 in every mirror (init, CHANGELOG, STATE, skill, companion), README/AGENTS/skill describe the bridge; full gate | complete | A01-A03 | cmd:f4forge verify | see STATE.md |
+
 ## Decisions
 
 Findings came from three audits (write paths, format readers, records); each was reproduced by a script before it

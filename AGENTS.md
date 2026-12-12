@@ -32,7 +32,7 @@ Instructions for agents working on this repository (the forge itself, not mods m
 | Native, logs, Creation Kit | `native.py`, `logs.py`, `ck.py` |
 | Projects, check, release of a mod | `project.py`, `templates/`, `check.py`, `package.py`, `fomod.py`, `deploy.py`, `nexus.py` |
 | Write guards, packaged-app redirect | `guards.py`, `redirect.py` |
-| MCP server (generated from the parser) | `mcp_server.py` |
+| MCP server (generated from the parser), lean bridge | `mcp_server.py`, `forge_mcp.py` (root) |
 | Release of the forge | `scripts/release.py`, `.github/workflows/` |
 
 ## Loop

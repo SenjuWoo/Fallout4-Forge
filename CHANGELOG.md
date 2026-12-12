@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.2 - 2026-12-12
+
+AI-first contract, the same shape the other finished forges shipped: every command takes `--json`, `capabilities`
+and `plan` everywhere, and a lean opt-in MCP bridge.
+
+- `--json` is accepted on every command, in any position (output was always JSON; the flag is dropped, except
+  after `--` where it stays a positional value). Agents that pass `--json` to every forge no longer get a usage
+  error here.
+- `forge_mcp.py` at the checkout root: a standard-library-only stdio MCP bridge with four tools (`f4forge_plan`,
+  `f4forge_capabilities`, `f4forge_doctor`, `f4forge_run`) - the surface to register by default. The typed
+  one-tool-per-command server (`f4forge mcp`) is unchanged.
+- `f4forge capabilities <command>` prints only that command's entry instead of the full
+  ~25 KB listing; an unknown name is exit 2 naming it.
+- `tests/test_agent_contract.py`: the shared cross-forge contract test (version, `--json`, unknown command, MCP
+  bridge handshake) runs in this suite.
+
 ## 0.3.1 - 2026-12-04
 
 - `nexus page` also writes `changelog-nexus.txt`: the current version's changes in the shape the Nexus changelog box
