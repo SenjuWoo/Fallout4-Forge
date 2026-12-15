@@ -20,6 +20,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from . import __version__
 
@@ -92,8 +93,10 @@ def tools(surface: str = "full") -> list[dict]:
                              "required": ["argv"], "additionalProperties": False},
              "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False}},
             {"name": "f4forge_capabilities", "title": "List f4forge commands",
-             "description": "Every command, action and argument, generated from the parser.",
-             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+             "description": "Command index generated from the parser; command=<name> for that command's arguments, "
+                            "full=true for every argument of every command (large).",
+             "inputSchema": {"type": "object", "properties": {"command": {"type": "string"}, "full": {"type": "boolean"}},
+                             "additionalProperties": False},
              "annotations": {"readOnlyHint": True, "openWorldHint": False}}]
     out = []
     for name, sp in sorted(cmds.items()):
@@ -148,7 +151,11 @@ def argv_for(command: str, arguments: dict) -> list[str]:
 
 
 def run_cli(argv: list[str], timeout: int = 7200) -> tuple[int, str]:
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    # The child imports this same package: its folder goes first on PYTHONPATH, so a bare checkout started through
+    # the isolated launcher (python -I, no PYTHONPATH) and an installed copy both resolve to it.
+    src = str(Path(__file__).resolve().parents[1])
+    env = dict(os.environ, PYTHONIOENCODING="utf-8",
+               PYTHONPATH=os.pathsep.join([src] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else [])))
     proc = subprocess.Popen([sys.executable, "-m", "f4forge", *argv], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=env)
     try:
@@ -236,7 +243,8 @@ class Server:
                     if not argv or argv[0] == "mcp":
                         raise ValueError("argv must name an f4forge command (not mcp)")
                 elif name == "f4forge_capabilities":
-                    argv = ["capabilities"]
+                    argv = ["capabilities"] + ([str(args["command"])] if args.get("command") else []) + \
+                        (["--full"] if args.get("full") else [])
                 else:
                     argv = argv_for(name[len("f4forge_"):].replace("_", "-"), args)
             except (KeyError, ValueError) as e:

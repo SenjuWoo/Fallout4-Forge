@@ -345,6 +345,13 @@ class MirrorTests(unittest.TestCase):
             self.assertTrue(json.loads(r.stdout)["facts"])
             r = subprocess.run([cmd, "facts", "no-such-fact-zzz"], capture_output=True, text=True, env=env, timeout=120)
             self.assertEqual(r.returncode, 2, "exit code must survive the launcher")
+            # The launcher runs Python isolated: a package of the same name in the caller's folder never shadows it.
+            shadow = tmp / "caller"
+            write(shadow / "f4forge" / "__init__.py", "raise SystemExit(99)\n")
+            write(shadow / "f4forge" / "__main__.py", "raise SystemExit(99)\n")
+            r = subprocess.run([cmd, "--version"], capture_output=True, text=True, env=env, timeout=120, cwd=shadow)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn(__version__, r.stdout)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -459,16 +466,59 @@ class DoctorTests(Base):
             for p in r[s]["problems"]:
                 self.assertTrue(p["fix"], s)
 
-    def test_empty_game_folder_fails_game_only(self):
+    def test_missing_game_is_a_named_warning_not_a_red_forge(self):
+        # Fleet rule: doctor separates forge health from what the PC has; a missing game is a warning with a fix.
         empty = self.tmp / "empty"
         empty.mkdir()
         os.environ["FALLOUT4_ROOT"] = str(empty)
         code, r = run_cli("doctor")
-        self.assertEqual(code, 2)
-        self.assertEqual(r["game"]["status"], "fail")
+        self.assertEqual(code, 0, r)
+        self.assertEqual(r["game"]["status"], "degraded")
+        self.assertFalse(r["game"]["found"])
         self.assertEqual(r["toolchain"]["status"], "ok")
-        self.assertEqual(r["failed_required"], ["game"])
+        self.assertEqual(r["failed_required"], [])
         self.assertTrue(r["game"]["problems"][0]["fix"])
+
+    def test_install_section_reports_skill_drift_by_content_and_stale_paths(self):
+        from f4forge import doctor
+        saved = {k: os.environ.get(k) for k in ("USERPROFILE", "LOCALAPPDATA")}
+        try:
+            os.environ["USERPROFILE"], os.environ["LOCALAPPDATA"] = str(self.tmp / "prof"), str(self.tmp / "lad")
+            src = ROOT / "skills" / doctor.SKILL
+            same = self.tmp / "prof" / ".claude" / "skills" / doctor.SKILL
+            shutil.copytree(src, same)
+            drift = self.tmp / "prof" / ".codex" / "skills" / doctor.SKILL
+            shutil.copytree(src, drift)
+            skill_md = drift / "SKILL.md"
+            # Same version stamp, different content: drift is found by hash, never by the stamp.
+            skill_md.write_bytes(skill_md.read_bytes() + b"\nedited by hand\n")
+            (self.tmp / "prof" / ".agents" / "skills").mkdir(parents=True)  # a provider without the copy
+            sec = doctor.install({"tools_root": str(self.tmp / "gone"), "workspace_root": None})
+            states = {Path(c["home"]).parent.name: c["skill"] for c in sec["skill_copies"]}
+            self.assertEqual(states, {".claude": "match", ".codex": "drift", ".agents": "absent"}, sec)
+            self.assertEqual(sec["status"], "degraded")
+            self.assertEqual(sec["stale_config"], ["tools_root"])
+            self.assertTrue(all(p["fix"] for p in sec["problems"]))
+            shutil.rmtree(drift)
+            shutil.copytree(src, drift)
+            shutil.copytree(src, self.tmp / "prof" / ".agents" / "skills" / doctor.SKILL)
+            self.assertEqual(doctor.install({})["status"], "ok")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_skill_homes_match_the_installer(self):
+        from f4forge import doctor
+        text = (ROOT / "Install.ps1").read_text(encoding="utf-8")
+        block = text[text.index("$skillHomes = @("):text.index("Where-Object { Test-Path $_ }")]
+        found = [(m.group(1), m.group(2)) for m in re.finditer(r"\$env:(\w+) '([^']+)'", block)]
+        want = [("LOCALAPPDATA", "hermes\\skills")] + [("USERPROFILE", d + "\\skills") for d in
+                                                       (".claude", ".codex", ".agents", ".grok", ".kimi-code", ".kimi")]
+        self.assertEqual(found, want)
+        self.assertEqual(len(doctor.skill_homes()), len(want))
 
     def test_optional_gaps_are_degraded(self):
         g = make_game(self.tmp / "NoCK", runtime="1.11.240.0", ck=False)
@@ -1563,6 +1613,24 @@ class HygieneTests(unittest.TestCase):
     def test_tree_is_clean(self):
         self.assertEqual(self.hygiene_problems(repo_files(ROOT)), [])
 
+    def test_owner_is_named_only_as_senjuwoo(self):
+        # Public text names the owner by the GitHub handle only: every link to this repository, the license holder
+        # and the package authors.
+        bad = []
+        for p in repo_files(ROOT):
+            if p.suffix.lower() in BINARY_SUFFIXES:
+                continue
+            try:
+                text = p.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            for m in re.finditer(r"github\.com/([A-Za-z0-9-]+)/Fallout4-Forge", text):
+                if m.group(1) != "SenjuWoo":
+                    bad.append(f"{p.name}: {m.group(0)}")
+        self.assertEqual(bad, [])
+        self.assertIn("Fallout 4 Forge contributors", (ROOT / "LICENSE").read_text(encoding="utf-8"))
+        self.assertIn('authors = [{name = "Fallout 4 Forge contributors"}]', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
     def test_planted_path_is_caught(self):
         tmp = Path(tempfile.mkdtemp(prefix="f4forge-hyg-"))
         try:
@@ -1645,6 +1713,69 @@ class RedirectGuardTests(unittest.TestCase):
         self.assertIn("run this installer from a terminal the Claude desktop app did not start", lines[0])
         self.assertFalse(home_.exists())
         self.assertNotIn("== virtual environment", p.stdout)
+
+
+class ReleaseContentsTests(unittest.TestCase):
+    """Every repository file the agent docs, the README or the skill name ships in the release zip, which is
+    `git archive` of the tracked files (scripts/release.py): it must exist, be tracked and not be export-ignored."""
+    DOCS = ("AGENTS.md", "CLAUDE.md", "README.md", "skills/fallout4-forge/SKILL.md", "docs/RELEASE.md")
+    LOCAL_ONLY = {"LOCAL.md", "lesson-inbox", "FIELD-REPORTS.md", ".venv"}
+    DIRS = ("src", "tests", "scripts", "docs", "skills", "workers", ".github")
+
+    def named(self) -> set[str]:
+        out = set()
+        for d in self.DOCS:
+            p = ROOT / d
+            if not p.is_file():
+                continue
+            for m in re.finditer(r"`([^`\s]+)`|^@(\S+)$", p.read_text(encoding="utf-8"), re.M):
+                tok = (m.group(1) or m.group(2)).rstrip(".,:;").rstrip("/")
+                if any(c in tok for c in "*<>{}|$%") or tok in self.LOCAL_ONLY:
+                    continue
+                if "/" in tok and tok.split("/")[0] in self.DIRS:
+                    out.add(tok)
+                elif "/" not in tok and "." in tok and (ROOT / tok).is_file():
+                    out.add(tok)
+        return out
+
+    def test_documented_files_ship(self):
+        names = self.named()
+        for must in ("forge_mcp.py", "AGENTS.md", "docs/RELEASE.md", "scripts/release.py"):
+            self.assertIn(must, names)
+        missing = sorted(n for n in names if not (ROOT / n).exists())
+        self.assertEqual(missing, [], "named in the docs but not in the tree")
+        if not ((ROOT / ".git").exists() and shutil.which("git")):
+            return  # an extracted release zip: what exists here is what shipped
+        tracked = set(subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True,
+                                     check=True).stdout.decode("utf-8").split("\0"))
+        untracked = sorted(n for n in names if n not in tracked and not any(t.startswith(n + "/") for t in tracked))
+        self.assertEqual(untracked, [], "named in the docs but not tracked, so not in the release zip")
+        attrs = subprocess.run(["git", "-C", str(ROOT), "check-attr", "export-ignore", "--", *sorted(names)],
+                               capture_output=True, text=True, check=True).stdout
+        self.assertEqual([ln for ln in attrs.splitlines() if ln.endswith(": set")], [])
+
+
+class InstallerDryRunTests(unittest.TestCase):
+    """The documented installer under Windows PowerShell 5.1, as START-HERE.bat runs it, with the PSModulePath a
+    pwsh 7 parent would leak cleared for the child (fleet rule). The dry run writes nothing."""
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 installer test")
+    def test_dry_run_under_windows_powershell(self):
+        tmp = Path(tempfile.mkdtemp(prefix="f4forge-dry-"))
+        try:
+            env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+            env["F4FORGE_HOME"] = str(tmp / "home")
+            p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "Install.ps1"),
+                                "-DryRun"], env=env, capture_output=True, text=True, timeout=300)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(p.stderr.strip(), "")
+            self.assertIn("Dry run: nothing will be changed.", p.stdout)
+            venv_line = next(x for x in p.stdout.splitlines() if x.strip().startswith("venv:"))
+            self.assertNotIn("NameError", p.stdout)
+            self.assertRegex(venv_line, r"from .+python", venv_line)  # the base interpreter resolved, not an error
+            self.assertFalse((tmp / "home").exists())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class RedirectStateTests(Base):
@@ -2275,6 +2406,24 @@ class McpServerTests(Base):
         badargs = srv.handle({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
                               "params": {"name": "f4forge_facts", "arguments": {"nope": 1}}})
         self.assertTrue(badargs["result"]["isError"])
+
+    def test_capabilities_tools_pass_command_and_full(self):
+        # 0.4.0: plain capabilities is the index; both MCP surfaces reach one command's entry and the full listing.
+        import importlib.util
+        from f4forge import mcp_server as M
+        srv = M.Server()
+        call = lambda a: srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",  # noqa: E731
+                                     "params": {"name": "f4forge_capabilities", "arguments": a}})["result"]
+        one = call({"command": "records"})["structuredContent"]
+        self.assertEqual([c["command"] for c in one["commands"]], ["records"])
+        full = call({"full": True})["structuredContent"]
+        self.assertTrue(all("args" in c for c in full["commands"]))
+        spec = importlib.util.spec_from_file_location("forge_mcp_bridge", ROOT / "forge_mcp.py")
+        bridge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge)
+        res = bridge.tool_capabilities({"full": True})
+        self.assertTrue(res["ok"], res)
+        self.assertTrue(all("args" in c for c in res["data"]["commands"]))
 
     def test_stdio_subprocess_call(self):
         lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}}},

@@ -17,23 +17,38 @@ EXIT_CODES = {"0": "ok", "1": "findings", "2": "named failure", "3": "forge bug"
 
 
 class ForgeParser(argparse.ArgumentParser):
-    """Usage errors become a named failure in JSON instead of argparse's text and exit."""
+    """Usage errors become a named failure in JSON instead of argparse's text and exit: one envelope on stdout
+    (error, fix, next), nothing on stderr, exit 2."""
+
+    def parse_args(self, args=None, namespace=None):
+        # argparse reports a subcommand's unknown arguments from the root parser, whose usage line only lists the
+        # commands; report them from the subcommand that was given, so the hint names its own usage and entry.
+        ns, extras = self.parse_known_args(args, namespace)
+        if extras:
+            sub = subcommands(self).get(getattr(ns, "cmd", None) or "")
+            (sub or self).error("unrecognized arguments: " + " ".join(extras))
+        return ns
 
     def error(self, message):
         # Name what was wrong, suggest the nearest valid word, and show the real usage line of this (sub)command.
         import difflib
         import re
         hint = ""
+        command = self.prog.split()[1] if len(self.prog.split()) > 1 else None
         # Python 3.15 puts its own "maybe you meant" between the word and the list; accept both wordings.
         m = re.search(r"invalid choice: '([^']*)'.*?\(choose from (.*)\)", message)
         if m:
             near = difflib.get_close_matches(m.group(1), re.findall(r"[\w-]+", m.group(2)), n=1)
             if near:
                 hint = f"did you mean '{near[0]}'? "
+                if command is None:
+                    command = near[0]
         usage = " ".join(self.format_usage().split()).removeprefix("usage: ")
         if " " not in self.prog:  # the root parser's usage line only repeats the command list
             usage = "f4forge <command> [arguments] [--pretty]"
-        raise ForgeError(f"usage: {message}", f"{hint}usage: {usage} (every command and argument: f4forge capabilities)")
+        nxt = f"f4forge capabilities {command}" if command else "f4forge capabilities"
+        where = f"this command's arguments: {nxt}" if command else f"the command index: {nxt}"
+        raise ForgeError(f"usage: {message}", f"{hint}usage: {usage} ({where})", next=nxt)
 
 
 # --- commands --------------------------------------------------------------------
@@ -44,16 +59,22 @@ def cmd_doctor(args):
 
 
 def cmd_capabilities(args):
-    return capabilities(args.command), 0
+    return capabilities(args.command, args.full), 0
 
 
-def capabilities(command: str | None = None) -> dict:
-    """Generated from the parser, never a hand-kept list. With a command name, only that command's entry:
-    the full listing is ~25 KB, which an agent rarely needs whole."""
+LISTING_CEILING = 8192  # bytes: a default listing an agent reads whole stays under this; --full shows everything
+
+
+def capabilities(command: str | None = None, full: bool = False) -> dict:
+    """Generated from the parser, never a hand-kept list. By default a command index (name and summary, under
+    8 KB); with a command name, that command's arguments; with full, every argument of every command (~25 KB)."""
     p = parser()
     cmds = []
     for name, sub in subcommands(p).items():
         if command is not None and name != command:
+            continue
+        if command is None and not full:
+            cmds.append({"command": name, "help": sub.description or ""})
             continue
         opts = []
         for a in sub._actions:
@@ -64,9 +85,15 @@ def capabilities(command: str | None = None) -> dict:
                          "choices": list(a.choices) if a.choices else None, "help": a.help or ""})
         cmds.append({"command": name, "help": sub.description or "", "args": opts})
     if command is not None and not cmds:
-        raise ForgeError(f"unknown command {command!r}", "f4forge capabilities (every command) or one name, e.g. records")
-    return {"forge": "Fallout 4 Forge", "version": __version__, "commands": cmds,
-            "global": ["--game <folder>", "--pretty", "--json (accepted; output is always JSON)"], "exit_codes": EXIT_CODES}
+        import difflib
+        near = difflib.get_close_matches(command, list(subcommands(p)), n=1)
+        raise ForgeError(f"unknown command {command!r}", "f4forge capabilities (the command index) or one name, e.g. records",
+                         next=f"f4forge capabilities {near[0]}" if near else "f4forge capabilities")
+    out = {"forge": "Fallout 4 Forge", "version": __version__, "commands": cmds,
+           "global": ["--game <folder>", "--pretty", "--json (accepted; output is always JSON)"], "exit_codes": EXIT_CODES}
+    if command is None and not full:
+        out["next"] = "f4forge capabilities <command> for one command's arguments; --full for every command's"
+    return out
 
 
 def subcommands(p: argparse.ArgumentParser) -> dict:
@@ -691,7 +718,25 @@ def cmd_audio(args):
 
 def cmd_logs(args):
     from .logs import collect
-    return collect(_game_root_or_none(args), args.lines, args.mod), 0
+    from .util import dumps
+    game_root = _game_root_or_none(args)
+    if args.full:
+        return collect(game_root, args.lines or 200, args.mod), 0
+    # Under 8 KB by default. Fields go first: the names of plugins that loaded fine, of clean logs and each crash
+    # log's raw head are --full only. Rows second: fewer problem lines per log until the result fits.
+    for lines in ([args.lines] if args.lines else [10, 5, 3, 1]):
+        r = collect(game_root, lines, args.mod)
+        if isinstance(r.get("f4se"), dict):
+            r["f4se"].pop("loaded_names", None)
+        if isinstance(r.get("plugin_logs_clean"), list):
+            r["plugin_logs_clean"] = len(r["plugin_logs_clean"])
+        for c in (r.get("crash_logs") or {}).get("latest", []):
+            c.pop("head", None)
+        r["lines_per_log"] = lines
+        r["next"] = "f4forge logs --full (loaded plugin names, clean log names, crash heads, more lines per log)"
+        if len(dumps(r).encode("utf-8")) < LISTING_CEILING:
+            break
+    return r, 0
 
 
 def cmd_explain(args):
@@ -919,6 +964,13 @@ def cmd_tools(args):
     root = T.tools_root(args.tools_root) if args.action != "status" or args.tools_root else None
     if args.action == "status":
         st = T.status(root=root, game_root=_game_root_or_none(args))
+        if not args.full:
+            # The listing stays under 8 KB: a working tool shows its id, status and version; one that needs work
+            # keeps its detail and fix. --full adds role, routes, paths and probe output.
+            keep = ("id", "status", "optional", "tag", "version", "detail", "fix", "page")
+            st["tools"] = [{k: r[k] for k in keep if r.get(k) not in (None, "")} |
+                           ({"commit": r["commit"][:12]} if r.get("commit") else {}) for r in st["tools"]]
+            st["next"] = "f4forge tools status --full for paths, roles and probe output"
         return st, (0 if st["required_ok"] else 1)
     if args.action == "sync":
         res = T.sync(root=root, only=args.only, approve=args.approve)
@@ -969,8 +1021,9 @@ def parser() -> argparse.ArgumentParser:
         return sp
 
     add("doctor", cmd_doctor, "health in sections: toolchain, game, payload, tools, worker")
-    add("capabilities", cmd_capabilities, "list commands and arguments (generated from the parser)").add_argument(
-        "command", nargs="?", help="one command name: only that command's entry")
+    s = add("capabilities", cmd_capabilities, "command index (generated from the parser); a name gives its arguments")
+    s.add_argument("command", nargs="?", help="one command name: only that command's entry")
+    s.add_argument("--full", action="store_true", help="every argument of every command (about 25 KB)")
     add("selftest", cmd_selftest, "offline self-test in a temp folder: data, topics, routing, BA2, materials, scaffold/check/package")
     s = add("verify", cmd_verify, "every check in one run, ending with a failures list (check, file, cause): doctor, "
             "knowledge, version mirrors, tool lock, selftest, then the test suite, worker, compilers, archives, index "
@@ -1043,7 +1096,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--project", help="project folder")
     s = add("logs", cmd_logs, "collect and triage F4SE, plugin, Papyrus and crash logs (read-only)")
     s.add_argument("--mod", help="only lines or logs mentioning this mod")
-    s.add_argument("--lines", type=int, default=25, help="max problem lines per log")
+    s.add_argument("--lines", type=int, default=None, help="max problem lines per log (default 10; 200 with --full)")
+    s.add_argument("--full", action="store_true", help="also loaded plugin names and crash log heads")
     s = add("explain", cmd_explain, "match an error text against the known-signature registry")
     s.add_argument("text", nargs="+", help="error text")
     s = add("mcm", cmd_mcm, "validate an MCM/Config/<Mod> folder (config.json, settings.ini, keybinds.json)")
@@ -1205,6 +1259,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--only", action="append", help="limit to one tool id (repeatable)")
     s.add_argument("--approve", action="store_true", help="really download and install (sync) or write the lock (pin)")
     s.add_argument("--tools-root", help="tools folder (default: config tools_root)")
+    s.add_argument("--full", action="store_true", help="status: every field of every tool (paths, roles, probes)")
     s = add("config", cmd_config, "show or set the forge config (tools_root, workspace_root, game_root)")
     s.add_argument("--set", action="append", metavar="KEY=VALUE", help="set a key (repeatable)")
     s.add_argument("--unset", action="append", metavar="KEY", help="clear a key (repeatable)")
@@ -1284,7 +1339,7 @@ def main(argv: list[str] | None = None) -> int:
         emit(result, pretty)
     except ForgeError as e:
         error = str(e)
-        emit({"error": error, "fix": e.fix}, pretty)
+        emit(e.envelope(), pretty)
         code = e.code
     except KeyboardInterrupt:
         error = "interrupted"

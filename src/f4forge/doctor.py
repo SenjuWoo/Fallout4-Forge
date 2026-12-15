@@ -1,8 +1,9 @@
-"""Health check in separate sections: toolchain, game, payload, tools, worker.
+"""Health check in separate sections: toolchain, game, payload, tools, worker, install.
 
-Each section is ok / degraded / fail with a named fix. Exit 0 when every required section
-(toolchain, game, payload) is ok or degraded; 2 when one fails. A missing optional capability
-(Creation Kit, a tool, the records worker) is `degraded`, never a failure.
+Each section is ok / degraded / fail with a named fix. Forge health (toolchain, payload) decides the exit: 0 when
+both are ok, 2 when one fails. What the PC has is never a red forge: a missing or unreadable game, the Creation
+Kit, a tool, the records worker, an installed skill that drifted from the source or a configured path that no
+longer exists is `degraded`, a named warning with its fix.
 """
 from __future__ import annotations
 
@@ -15,8 +16,8 @@ from . import __version__, redirect
 from .home import CONFIG_KEYS, home_dir, load_config
 from .util import ForgeError
 
-REQUIRED = ("toolchain", "game", "payload")
-SECTIONS = ("toolchain", "game", "payload", "tools", "worker")
+REQUIRED = ("toolchain", "payload")
+SECTIONS = ("toolchain", "game", "payload", "tools", "worker", "install")
 
 
 def _section(status: str, problems: list[dict] | None = None, **info) -> dict:
@@ -45,11 +46,11 @@ def game(explicit: str | None) -> dict:
     try:
         root, source = G.find_game(explicit)
     except ForgeError as e:
-        return _section("fail", [{"problem": str(e), "fix": e.fix}])
+        return _section("degraded", [{"problem": str(e), "fix": e.fix}], found=False)
     problems = []
     rt = G.runtime(root)
     if not rt["version"]:
-        return _section("fail", [{"problem": "Fallout4.exe has no readable version resource",
+        return _section("degraded", [{"problem": "Fallout4.exe has no readable version resource",
                                   "fix": "verify the game files in Steam"}], root=str(root), found_by=source)
     f4 = G.f4se(root, rt["version"])
     al = G.address_library(root, rt["version"])
@@ -117,6 +118,58 @@ def worker() -> dict:
                                   "fix": fix}], path=str(exe), dotnet=bool(dotnet))
 
 
+SKILL = "fallout4-forge"
+
+
+def skill_homes() -> list[Path]:
+    """Where Install.ps1 copies the skill: the same provider list, in the same order (a test keeps them equal)."""
+    import os
+    lad, prof = os.environ.get("LOCALAPPDATA", ""), os.environ.get("USERPROFILE") or str(Path.home())
+    return [Path(lad) / "hermes" / "skills"] + [Path(prof) / d / "skills" for d in
+                                                (".claude", ".codex", ".agents", ".grok", ".kimi-code", ".kimi")]
+
+
+def tree_hash(folder: Path) -> str | None:
+    """Content hash of a folder: relative paths and bytes, never a version stamp."""
+    import hashlib
+    if not folder.is_dir():
+        return None
+    h = hashlib.sha256()
+    for p in sorted(x for x in folder.rglob("*") if x.is_file() and "__pycache__" not in x.parts):
+        h.update(p.relative_to(folder).as_posix().encode("utf-8") + b"\0" + p.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
+def install(cfg: dict | None = None) -> dict:
+    """What the installer left on this PC: installed skill copies against the source by content hash, and configured
+    paths that no longer exist. Never a red forge: drift and stale paths are named warnings with a fix."""
+    from .util import PKG_DIR
+    cfg = load_config() if cfg is None else cfg
+    problems, copies = [], []
+    src = PKG_DIR.parents[1] / "skills" / SKILL
+    want = tree_hash(src)
+    if want:
+        for h in skill_homes():
+            if not h.is_dir():
+                continue
+            got = tree_hash(h / SKILL)
+            state = "match" if got == want else ("absent" if got is None else "drift")
+            copies.append({"home": str(h), "skill": state})
+            if state != "match":
+                problems.append({"problem": f"installed skill {state}: {h / SKILL} "
+                                            f"{'differs from' if got else 'is missing next to'} the source skill",
+                                 "fix": "run Install.ps1 from the forge checkout (it copies the skill into every AI tool found)"})
+    stale = []
+    for key in ("tools_root", "workspace_root", "game_root"):
+        val = cfg.get(key)
+        if val and not Path(val).exists():
+            stale.append(key)
+            problems.append({"problem": f"configured {key} no longer exists: {val}",
+                             "fix": f"f4forge config --set {key}=<folder> (or --unset {key})"})
+    return _section("ok" if not problems else "degraded", problems, skill_source=str(src) if want else None,
+                    skill_copies=copies, stale_config=stale)
+
+
 def run(explicit_game: str | None = None) -> tuple[dict, int]:
     cfg = load_config()
     home = {"path": str(home_dir()), "config": {k: cfg.get(k) for k in CONFIG_KEYS}}
@@ -135,6 +188,7 @@ def run(explicit_game: str | None = None) -> tuple[dict, int]:
     game_root = Path(report["game"]["root"]) if report["game"].get("root") else None
     report["tools"] = tools(game_root)
     report["worker"] = worker()
+    report["install"] = install(cfg)
     failed = [s for s in REQUIRED if report[s]["status"] == "fail"]
     report["summary"] = {s: report[s]["status"] for s in SECTIONS}
     report["ok"] = not failed
