@@ -1,21 +1,25 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.4.0 (committed locally, not yet released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
-- Latest release: v0.3.3. Every release and its assets: `gh release list`, CHANGELOG.md.
+- Version: 0.4.0 (released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Latest release: v0.4.0 at 873486f. Every release and its assets: `gh release list`, CHANGELOG.md.
 - Open work: PLAN.md. Release path: docs/RELEASE.md. Agent contract: AGENTS.md.
 
 ## Last known good
 
-- 0.4.0 on this PC: `f4forge verify` exit 0, failures empty, 0 degraded (counts and times: see its output).
-  `Install.ps1` run as documented (Windows PowerShell 5.1, PSModulePath cleared) exit 0; `f4forge doctor` exit 0
-  with every installed skill copy `match`. Records worker rebuilt from this source.
+- v0.4.0 at 873486f: `f4forge verify` exit 0, failures empty, 0 degraded (counts and times: see its output). CI
+  and CodeQL (actions, python, csharp) green on that commit; Dependabot, code-scanning and secret-scanning 0 open.
+  The release workflow published the zip, `.sha256`, manifest and receipt; the downloaded zip matches its
+  `.sha256`, `gh attestation verify` passes and a local `scripts/release.py --ref v0.4.0` build is byte-identical.
+- Installed from that tree: `Install.ps1` run as documented (Windows PowerShell 5.1, PSModulePath cleared) exit 0;
+  `f4forge --version` 0.4.0 on PATH; `f4forge doctor` exit 0 with every installed skill copy `match`. Records
+  worker rebuilt from this source.
 - Installed truth read by `f4forge game`: runtime 1.11.240.0, F4SE 0.7.9 matching, Creation Kit 1.11.246.0.
 - Load and gameplay tiers: NOT RUN (the forge never claims them).
 
 ## Next action
 
-P01 in PLAN.md: release 0.4.0 by docs/RELEASE.md, ending with the install on this PC and `f4forge doctor`. A
-session starts with this file and `f4forge verify --quick` (`failures` must be empty).
+P02 in PLAN.md (a watched FO4Edit `-script:` run, owner) or P03 (source the hardcoded FormID range). A session
+starts with this file and `f4forge verify --quick` (`failures` must be empty).
 
 ## Commands
 
