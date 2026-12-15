@@ -87,7 +87,9 @@ Write-Host "checkout:   $root"
 Write-Host "forge home: $forgeHome"
 if ($DryRun) {
   Write-Host 'Dry run: nothing will be changed.'
-  Write-Host "  venv:      $root\.venv (pip install -e this folder)"
+  $dryPy = Get-Command python -ErrorAction SilentlyContinue
+  $dryBase = if ($dryPy) { & $dryPy.Source -c "import sys; print(getattr(sys, '_base_executable', sys.executable))" } else { '(python not found)' }
+  Write-Host "  venv:      $root\.venv from $dryBase (pip install -e this folder)"
   if (-not $SkipTests) { Write-Host '  tests:     tests\run_tests.py' }
   Write-Host "  launcher:  $launcher"
   if (-not $NoPath) { Write-Host "  user PATH: add $binDir once" }
@@ -109,7 +111,11 @@ Step 'virtual environment'
 $venv = Join-Path $root '.venv'
 $vpy = Join-Path $venv 'Scripts\python.exe'
 if (-not (Test-Path $vpy)) {
-  & $py.Source -m venv $venv
+  # The venv is built from the base interpreter, never from another tool's private venv Python found first on PATH.
+  # Outer double, inner single quotes: Windows PowerShell 5.1 strips inner double quotes from native arguments.
+  $basePy = (& $py.Source -c "import sys; print(getattr(sys, '_base_executable', sys.executable))" | Select-Object -First 1)
+  if ($LASTEXITCODE -ne 0 -or -not $basePy -or -not (Test-Path -LiteralPath $basePy)) { $basePy = $py.Source }
+  & $basePy -m venv $venv
   if ($LASTEXITCODE -ne 0) { throw "venv creation failed ($LASTEXITCODE)" }
 }
 & $vpy -m pip install --disable-pip-version-check --quiet -e $root
@@ -127,7 +133,7 @@ $lines = @(
   '@echo off',
   'setlocal EnableExtensions DisableDelayedExpansion',
   ('if not exist "{0}" goto :moved' -f $vpy),
-  ('"{0}" -m f4forge %*' -f $vpy),
+  ('"{0}" -I -m f4forge %*' -f $vpy),
   'exit /b %ERRORLEVEL%',
   ':moved',
   'echo Fallout 4 Forge is no longer in the folder this launcher points to. 1>&2',

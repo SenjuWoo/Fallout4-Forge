@@ -141,10 +141,20 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+      - name: Installer dry run under Windows PowerShell 5.1 (as START-HERE.bat runs it)
+        shell: pwsh
+        run: |
+          $env:PSModulePath = ''
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./Install.ps1 -DryRun
+          if ($LASTEXITCODE -ne 0) { throw "installer dry run failed under Windows PowerShell ($LASTEXITCODE)" }
       - name: Install twice, run, uninstall
         shell: pwsh
         run: |
-          ./Install.ps1 -SkipTests -SkipTools -NoAgentIntegration
+          # First run as documented (START-HERE.bat: Windows PowerShell 5.1), second from pwsh: both converge.
+          $saved = $env:PSModulePath; $env:PSModulePath = ''
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./Install.ps1 -SkipTests -SkipTools -NoAgentIntegration
+          if ($LASTEXITCODE -ne 0) { throw "install under Windows PowerShell failed ($LASTEXITCODE)" }
+          $env:PSModulePath = $saved
           ./Install.ps1 -SkipTests -SkipTools -NoAgentIntegration
           $launcher = Join-Path $env:LOCALAPPDATA 'Fallout4Forge\bin\f4forge.cmd'
           $out = & $launcher --version
