@@ -10,7 +10,7 @@ import json
 import time
 from pathlib import Path
 
-from .util import ForgeError, run
+from .util import ForgeError, run, tool_excerpt, tool_output, yaml_path_in
 
 PACKAGE = "Spriggit.Yaml.Fallout4"
 
@@ -57,9 +57,12 @@ def export(plugin_path: Path, out: Path | None = None, project: str | None = Non
     t = time.time()
     r = run([str(exe()), "serialize", "-i", str(plugin_path), "-o", str(out), "-g", "Fallout4", "-p", pkg, "-v", ver],
             timeout=3600)
-    text = (r.get("stdout") or "") + (r.get("stderr") or "")
+    text = tool_output(r)
     if not r["ok"] or "Finished serializing" not in text:
-        raise ForgeError("Spriggit serialize failed: " + text[-800:], "read the Spriggit output above")
+        raise ForgeError("Spriggit serialize failed: " + tool_excerpt(text),
+                         f"the error lines above name the record Spriggit could not write; check that {plugin_path} "
+                         "opens in FO4Edit, then rerun: f4forge plugin export",
+                         file=str(plugin_path), next="f4forge plugin export")
     files = [p for p in out.rglob("*.yaml")]
     return {"plugin": str(plugin_path), "yaml": str(out), "yaml_files": len(files), "package": f"{pkg} {ver}",
             "seconds": round(time.time() - t, 1)}
@@ -80,9 +83,13 @@ def build(yaml_dir: Path | None = None, out: Path | None = None, project: str | 
     out.parent.mkdir(parents=True, exist_ok=True)
     t = time.time()
     r = run([str(exe()), "deserialize", "-i", str(yaml_dir), "-o", str(out), "-p", pkg, "-v", ver], timeout=3600)
-    text = (r.get("stdout") or "") + (r.get("stderr") or "")
+    text = tool_output(r)
     if not r["ok"] or not out.is_file():
-        raise ForgeError("Spriggit deserialize failed: " + text[-800:], "fix the YAML the message names")
+        bad = yaml_path_in(text)
+        where = bad or "the YAML file the error lines name"
+        raise ForgeError("Spriggit deserialize failed: " + tool_excerpt(text),
+                         f"fix {where} (the first error line names the record and field), then rerun: f4forge plugin build",
+                         file=bad, next="f4forge plugin build")
     from .plugin import inspect
     info = inspect(out, edids=True, limit=20)
     return {"ok": True, "yaml": str(yaml_dir), "plugin": str(out), "records": info["records_walked"],

@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 
 from . import pe
-from .util import ForgeError, run
+from .util import ForgeError, run, tool_excerpt, tool_output
 
 REQUIRED_EXPORTS = ["F4SEPlugin_Version", "F4SEPlugin_Load"]
 OPTIONAL_EXPORTS = ["F4SEPlugin_Preload", "F4SEPlugin_Query"]
@@ -84,10 +84,12 @@ def build(folder: Path, mode: str = "releasedbg", timeout: int = 3600) -> dict:
     log = []
     for argv in ([str(xmake), "f", "-y", "-m", mode, "-p", "windows", "-a", "x64"], [str(xmake), "-y"]):
         r = run(argv, timeout=timeout, cwd=folder, env={"XMAKE_ROOT": "y"})
-        tail = ANSI_COLOR.sub("", (r.get("stdout") or "") + (r.get("stderr") or ""))[-1500:]
+        tail = tool_excerpt(ANSI_COLOR.sub("", tool_output(r)))
         log.append({"argv": argv[1:], "exit": r.get("exit"), "tail": tail})
         if not r["ok"]:
-            raise ForgeError(f"xmake {' '.join(argv[1:])} failed: " + log[-1]["tail"][-700:], "read the xmake output")
+            raise ForgeError(f"xmake {' '.join(argv[1:])} failed: " + tail,
+                             f"the error lines above name the cause; fix it, then rerun: f4forge native build \"{folder}\"",
+                             next=f"f4forge native build \"{folder}\"")
     dlls = sorted((folder / "build").rglob("*.dll"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not dlls:
         raise ForgeError("xmake finished but no DLL was found under build/", "check the target kind in xmake.lua")

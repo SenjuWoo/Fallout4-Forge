@@ -68,6 +68,55 @@ class RecordsGuardTests(Base):
                 os.environ["APPDATA"] = saved
 
 
+class ToolFailureExcerptTests(Base):
+    """Lesson 2026-12-04: a Spriggit failure kept only the last 800 characters (the .NET stack tail), so the YAML
+    file and field it named were cut off. The excerpt keeps the cause lines plus head and tail."""
+
+    def _stack(self, first: str) -> str:
+        frames = "".join(f"   at Spriggit.Engine.EngineRunner.Step{i}(DotNetToolEntryPoint ctx) in Runner.cs:line {i}\n"
+                         for i in range(60))
+        return ("Spriggit 0.38 starting\n[18:08:03 INF] Deserializing\n" + first + "\n" + frames +
+                "[18:08:05 INF] Exiting with code 1\n")
+
+    def test_spriggit_build_names_the_yaml_file_and_next_command(self):
+        from f4forge import spriggit
+        from f4forge.util import ForgeError
+        bad = self.tmp / "proj" / "plugin" / "Races" / "Steadfast Race.yaml"
+        first = (f"[18:08:04 ERR] Noggog.FilePathedException: {bad}: Object reference not set to an instance of an "
+                 "object. ---> System.NullReferenceException at Race.FormKey")
+        text = self._stack(first)
+        self.assertGreater(len(text), 5000)
+        yaml_dir = self.tmp / "proj" / "plugin"
+        write(yaml_dir / "spriggit-meta.json", "{}")
+        with mock.patch.object(spriggit, "exe", return_value=Path("spriggit.exe")), \
+                mock.patch.object(spriggit, "default_version", return_value="0.38"), \
+                mock.patch.object(spriggit, "run", return_value={"ok": False, "exit": 1, "stdout": text, "stderr": ""}):
+            with self.assertRaises(ForgeError) as cm:
+                spriggit.build(yaml_dir, self.tmp / "out" / "X.esp")
+        e = cm.exception
+        self.assertIn(str(bad), str(e))
+        self.assertIn("NullReferenceException", str(e))
+        self.assertIn("Exiting with code 1", str(e))  # the tail is kept too
+        self.assertLess(len(str(e)), 1700)
+        self.assertNotIn("Runner.cs:line 30", str(e))  # stack frames are dropped
+        self.assertEqual(e.file, str(bad))
+        self.assertEqual(e.next, "f4forge plugin build")
+        self.assertIn(str(bad), e.fix)
+        self.assertEqual(e.envelope()["file"], str(bad))
+
+    def test_short_output_is_kept_whole_and_errors_are_capped(self):
+        from f4forge.util import tool_excerpt, yaml_path_in
+        self.assertEqual(tool_excerpt("  one line failed  "), "one line failed")
+        many = "head\n" + "".join(f"[ERR] problem {i} in a long line of text\n" for i in range(400)) + "tail"
+        out = tool_excerpt(many)
+        self.assertLessEqual(len(out), 1500)
+        self.assertIn("problem 0 ", out)
+        self.assertIn("more error lines", out)
+        self.assertTrue(out.endswith("tail"))
+        self.assertIsNone(yaml_path_in("failed 1/2 steps"))
+        self.assertEqual(yaml_path_in("x FilePathedException: /p/a b/R.yaml: boom"), "/p/a b/R.yaml")
+
+
 class BashTagPrecedenceTests(Base):
     def test_bashtags_txt_wins_over_loot(self):
         """Wrye Bash (bosh ModInfo.reloadBashTags): description, then LOOT, then Data/BashTags/<plugin>.txt."""
@@ -220,6 +269,32 @@ class RecordsWorkerTests(WorkerTests):
         self.assertEqual(sorted(r["results"][0]["refs"]), [self.ref(4), self.ref(5)])
         v = self.call("validate", load_order=["LLBase.esm", "Inj1.esp", "Inj2.esp"], target=str(self.tmp / "Merged.esp"))
         self.assertTrue(v["ok"], v)
+
+    @unittest.skipUnless(_worker_ready(), NEEDS_WORKER)
+    def test_merge_into_a_reused_target_drops_lists_no_longer_contested(self):
+        # 0.3.3 kept every list an earlier run wrote; a list that is no longer contested must leave the target.
+        from f4forge.spriggit import record_index
+        fk = self.base()
+        ll, empty = fk["LL_Test"], fk["LL_Empty"]
+        entry = lambda i: {"Entries": [{"Level": 1, "Reference": self.ref(i), "Count": 1}]}  # noqa: E731
+        for name, i in (("A1.esp", 4), ("A2.esp", 5)):
+            self.patch(name, [{"op": "override", "formkey": ll, "add": entry(i)},
+                              {"op": "override", "formkey": empty, "add": entry(i)}], ["LLBase.esm"])
+        self.patch("A3.esp", [{"op": "override", "formkey": ll, "add": entry(6)}], ["LLBase.esm"])
+        out = self.tmp / "Reused.esp"
+        # A hand-added record of another type in the target is never touched.
+        self.patch("Reused.esp", [{"op": "override", "formkey": fk["ItemA"], "set": {"Value": 7}}], ["LLBase.esm"])
+        r = self.call("merge-leveled", load_order=["LLBase.esm", "A1.esp", "A2.esp", "A3.esp"], target=str(out))
+        self.assertEqual((r["merged"], r["removed_stale"]), (2, 0), r)
+        ids = lambda: {k[2:]: v[0] for k, v in record_index(out).items()}  # noqa: E731
+        self.assertEqual({ids()[x.split(":")[0]] for x in (ll, empty)}, {"LVLI"})
+        # A2 leaves the load order: LL_Empty now has one override (not contested), LL_Test still has two.
+        r = self.call("merge-leveled", load_order=["LLBase.esm", "A1.esp", "A3.esp"], target=str(out))
+        self.assertEqual((r["merged"], r["removed_stale"], r["removed"]), (1, 1, [empty]), r)
+        now = ids()
+        self.assertIn(ll.split(":")[0], now)
+        self.assertNotIn(empty.split(":")[0], now)
+        self.assertEqual(now[fk["ItemA"].split(":")[0]], "MISC")
 
     @unittest.skipUnless(_worker_ready(), NEEDS_WORKER)
     def test_merge_names_lists_over_255_entries(self):

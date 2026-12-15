@@ -239,7 +239,7 @@ def build(root: Path, game_root: Path | None = None, skip: list[str] | None = No
             r = fn()
             steps.append({"step": name, "status": "done" if r is not None else "nothing to do", **({"result": r} if r else {})})
         except ForgeError as e:
-            steps.append({"step": name, "status": "failed", "error": str(e), "fix": e.fix})
+            steps.append({"step": name, "status": "failed", **e.envelope()})
 
     def do_plugin():
         if not m.get("plugin") or not (root / "plugin" / "spriggit-meta.json").is_file():

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from .home import home_dir, require_writable
-from .util import ForgeError, run, save_json, sha256_file
+from .util import ForgeError, run, save_json, sha256_file, tool_excerpt, tool_output
 
 WORKER = "F4Forge.Records"
 
@@ -65,8 +65,9 @@ def build() -> dict:
     r = run(["dotnet", "publish", str(src / f"{WORKER}.csproj"), "-c", "Release", "-o", str(out), "--nologo",
              "-p:RestoreLockedMode=true"], timeout=1800)
     if not r["ok"] or not worker_exe().is_file():
-        tail = ((r.get("stdout") or "") + (r.get("stderr") or "") + (r.get("error") or ""))[-1200:]
-        raise ForgeError("worker build failed: " + tail, "read the build output; the lock file pins every package")
+        raise ForgeError("worker build failed: " + tool_excerpt(tool_output(r)),
+                         "the error lines above name the cause (the lock file pins every package); fix it, then rerun: "
+                         "f4forge worker build", next="f4forge worker build")
     save_json(out / "worker.receipt.json", {"source_sha256": source_hash(), "exe": str(worker_exe())})
     ver = call({"verb": "version"})
     return {"built": True, "path": str(worker_exe()), "worker": ver.get("worker"), "mutagen": ver.get("mutagen")}

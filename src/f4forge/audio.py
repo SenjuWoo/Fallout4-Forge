@@ -11,7 +11,7 @@ import struct
 import tempfile
 from pathlib import Path
 
-from .util import KNOWLEDGE_DIR, ForgeError, ci_path, load_json, run
+from .util import KNOWLEDGE_DIR, ForgeError, ci_path, load_json, run, tool_excerpt, tool_output
 
 
 def rules() -> dict:
@@ -83,7 +83,8 @@ def encode(wav: Path, out: Path, game_root: Path | None, bitrate: int | None = N
     argv = [str(exe)] + (["-b", str(bitrate)] if bitrate else []) + [str(wav), str(out)]
     r = run(argv, timeout=600)
     if not r["ok"] or not out.is_file():
-        raise ForgeError("xwmaencode failed: " + ((r.get("stdout") or "") + (r.get("stderr") or ""))[-400:], "check the WAV")
+        raise ForgeError("xwmaencode failed: " + tool_excerpt(tool_output(r), limit=800, edge=200),
+                         "check the WAV: f4forge audio check <wav>", file=str(wav), next=f"f4forge audio check \"{wav}\"")
     return {"wav": str(wav), "xwm": str(out), "bytes": out.stat().st_size, "info": riff_info(out.read_bytes())}
 
 
@@ -98,8 +99,9 @@ def lip(wav: Path, text: str, out: Path, game_root: Path | None, language: str =
         r = run([str(exe), str(w), text, f"-Language:{language}"], timeout=600, cwd=exe.parent)
         produced = w.with_suffix(".lip")
         if not produced.is_file():
-            raise ForgeError("LipGenerator wrote no .lip: " + ((r.get("stdout") or "") + (r.get("stderr") or ""))[-400:],
-                             "check the WAV is 16-bit PCM mono and the text matches the line")
+            raise ForgeError("LipGenerator wrote no .lip: " + tool_excerpt(tool_output(r), limit=800, edge=200),
+                             "check the WAV is 16-bit PCM mono and the text matches the line", file=str(wav),
+                             next=f"f4forge audio check \"{wav}\"")
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(produced), str(out))
     finally:

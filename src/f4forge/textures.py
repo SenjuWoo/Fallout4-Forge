@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import dds
-from .util import KNOWLEDGE_DIR, ForgeError, load_json, run
+from .util import KNOWLEDGE_DIR, ForgeError, load_json, run, tool_excerpt, tool_output
 
 
 def rules() -> dict:
@@ -79,8 +79,8 @@ def convert(src: Path, out_dir: Path, role: str | None = None, alpha: bool = Fal
     res = run(argv, timeout=600)
     produced = out_dir / (Path(src).stem + ".dds")
     if not res["ok"] or not produced.is_file():
-        raise ForgeError("texconv failed: " + ((res.get("stdout") or "") + (res.get("stderr") or ""))[-500:],
-                         "check the input image")
+        raise ForgeError("texconv failed: " + tool_excerpt(tool_output(res), limit=800, edge=200),
+                         "check the input image (the error lines above name what texconv rejected)", file=str(src))
     final = produced
     if name and Path(name).stem != produced.stem:
         final = out_dir / (Path(name).stem + ".dds")

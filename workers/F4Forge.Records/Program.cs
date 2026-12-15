@@ -820,6 +820,7 @@ internal static class Program
         var masters = used.ToDictionary(m => m.ModKey, m => m.ModHeader.MasterReferences.Select(x => x.Master.FileName.String.ToLowerInvariant()).ToHashSet());
         var mod = OpenOrCreate(target, req);
         var seen = new HashSet<FormKey>();
+        var written = new HashSet<FormKey>();
         var results = new JsonArray();
         var over255 = new JsonArray();
         int contested = 0, merged = 0, skipped = 0, tooMany = 0;
@@ -883,6 +884,7 @@ internal static class Program
                 var existing = mod.EnumerateMajorRecords().FirstOrDefault(x => x.FormKey == copy.FormKey);
                 if (existing != null) mod.Remove(existing.FormKey);
                 mod.GetTopLevelGroup(copy.GetType().GetInterfaces().First(x => x.Name == "I" + copy.GetType().Name)).AddUntyped(copy);
+                written.Add(copy.FormKey);
                 merged++;
                 if (results.Count < limit)
                 {
@@ -895,10 +897,20 @@ internal static class Program
                     results.Add(o);
                 }
             }
-        if (merged > 0) Write(mod, target, mods);
+        // A reused target keeps nothing from an earlier run: an override of a merged type that this run did not write
+        // (the list is no longer contested, already consistent, or over 255 entries now) is removed. Records the target
+        // defines itself and records of other types are kept.
+        var stale = mod.EnumerateMajorRecords()
+            .Where(x => x.FormKey.ModKey != mod.ModKey && types.Contains(SigOf(x)) && !written.Contains(x.FormKey))
+            .Select(x => x.FormKey).ToList();
+        foreach (var fk in stale) mod.Remove(fk);
+        var removed = new JsonArray(stale.Select(fk => (JsonNode)fk.ToString()).Take(limit).ToArray());
+        var wrote = merged > 0 || stale.Count > 0;
+        if (wrote) Write(mod, target, mods);
         // contested = merged + already_consistent + skipped_over_255_entries
-        return new JsonObject { ["ok"] = true, ["target"] = merged > 0 ? target : null, ["contested"] = contested, ["merged"] = merged,
-            ["already_consistent"] = skipped, ["skipped_over_255_entries"] = tooMany, ["over_255"] = over255, ["results"] = results };
+        return new JsonObject { ["ok"] = true, ["target"] = wrote ? target : null, ["contested"] = contested, ["merged"] = merged,
+            ["already_consistent"] = skipped, ["skipped_over_255_entries"] = tooMany, ["over_255"] = over255,
+            ["removed_stale"] = stale.Count, ["removed"] = removed, ["results"] = results };
     }
 
     private static Dictionary<string, object?> HeaderOf(object rec)
