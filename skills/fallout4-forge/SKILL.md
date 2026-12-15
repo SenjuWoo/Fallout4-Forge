@@ -5,9 +5,9 @@ description: Make, edit, patch, check, package and ship Fallout 4 mods with the 
 
 # Fallout 4 Forge
 
-Version: 0.3.3
+Version: 0.4.0
 
-Every command prints JSON (`--json` accepted). Exit 0 ok, 1 findings, 2 named failure (read `fix`), 3 forge bug.
+Every command prints JSON (`--json` accepted). Exit 0 ok, 1 findings, 2 named failure (read `fix`, `next`), 3 forge bug.
 
 ## Cold start
 
@@ -15,7 +15,7 @@ Every command prints JSON (`--json` accepted). Exit 0 ok, 1 findings, 2 named fa
    `f4forge verify --quick`: the gate.
 2. `f4forge plan "<what the user wants>"` - routes, commands in order, knowledge topics, tools, what to avoid, gaps.
 3. `f4forge knowledge <topic>` - short rules, each tagged with the fact behind it (`f4forge facts <word>`).
-4. `f4forge capabilities` - every command and argument; `f4forge capabilities records` - just that command.
+4. `f4forge capabilities` - command index; `capabilities records` - its arguments.
 
 ## Make a mod
 

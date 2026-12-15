@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.4.0 - 2026-12-15
+
+Tool failures keep their cause, a reused leveled-merge target drops stale lists, and the agent contract meets the
+fleet standard (bounded listings, a `next` command on every usage error, doctor that separates the PC from the forge).
+
+- Spriggit, xmake, texconv, the audio tools and the worker build report the cause of a failure instead of the last
+  characters of a stack: every error, exception and YAML line plus the head and tail of the output. A failed
+  `plugin build` puts the YAML file Spriggit names in the error's `file` field and its fix, and names the next
+  command (lesson 2026-12-04: a race YAML with an empty FormKey showed only .NET stack frames).
+- `records merge-leveled` into an existing target removes the overrides of the merged types that this run did not
+  write (lists no longer contested, already consistent, or over 255 entries), reported as `removed_stale` and
+  `removed`. Records the target defines itself and records of other types are kept.
+- Usage errors: an unknown argument of a subcommand is reported by that subcommand (its own usage line), and every
+  usage error carries `next`, e.g. `f4forge capabilities plugin`, instead of pointing at the full listing. Exit 2,
+  one JSON envelope, nothing on stderr.
+- `f4forge capabilities` is now a command index (about 6 KB); `capabilities <command>` gives one command's arguments
+  and `--full` the whole ~25 KB listing. `tools status` and `logs` stay under 8 KB by default and take `--full`.
+  The MCP capabilities tools pass `command` and `full` through.
+- `f4forge doctor`: a missing or unreadable game is a named warning (`degraded`), not a failed forge; toolchain and
+  payload decide the exit. A new `install` section compares every installed skill copy with the source by content
+  hash and names configured paths that no longer exist.
+- Launchers run Python isolated (`-I`), so a folder in the caller's current directory cannot shadow the package;
+  `Install.ps1` builds the venv from the base interpreter. CI runs the installer and its dry run under Windows
+  PowerShell 5.1 as `START-HERE.bat` does; the suite runs the dry run too.
+- `CLAUDE.md` loads `AGENTS.md`; `AGENTS.md` is the agent contract's one home; `docs/RELEASE.md` is the one release
+  path; `QUALITY.md` added; finished PLAN rows moved to `docs/PLAN-ARCHIVE.md`. Tests assert that every file the
+  docs name ships in the release zip and that the owner is named only as SenjuWoo. The unused `.cbmignore` is gone.
+
 ## 0.3.3 - 2026-12-12
 
 Agent instructions synced with the 0.3.2 contract. No code or behavior change.

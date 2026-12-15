@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "fallout4-forge",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "entry": {
     "root_env": "FALLOUT4_FORGE_ROOT",
     "title": "Fallout 4 Forge",
