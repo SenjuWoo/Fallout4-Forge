@@ -4,19 +4,19 @@ How good the current version really is, scored from evidence. "Done" means the
 tasks are finished; this file says whether the result is good. Re-assess after
 every release or any change that touches what is scored here.
 
-Version: 0.4.0
-Commit: 873486f
-Date: 2026-12-15
-Assessor: claude-opus-5-5, owner build pass: ran the gate, the installer and the CLI contract checks on this PC; not an independent reviewer
+Version: 0.4.1
+Commit: c2e636a
+Date: 2026-12-17
+Assessor: claude-opus-5-5, owner update pass: moved four pins, rebuilt and ran each on this PC, ran the gate; not an independent reviewer
 Verdict: solid
 Bar: Wrye Bash, FO4Edit and Spriggit for the record work they wrap; the fleet standard (FLEET.md) for the agent surface
 
 | Dimension | Score | Evidence |
 |---|---|---|
-| Works as asked (every requested feature, end to end) | 4 | cmd: f4forge verify on 0.4.0 exit 0 (suite, worker find in Fallout4.esm, official and Caprica compiles, 643 installed archive headers, index age, byte-identical source archive); load and gameplay tiers NOT RUN by design |
+| Works as asked (every requested feature, end to end) | 4 | cmd: f4forge verify on 0.4.1 exit 0 (suite, worker find in Fallout4.esm, official and Caprica compiles, installed archive headers, index age, byte-identical source archive); run: f4forge native build of a new plugin on CommonLibF4 5bf0ee91 with xmake 3.1.3 (x64, three exports); run: the Mutagen 0.55.0 worker indexes 538 plugins (467,202 records); load and gameplay tiers NOT RUN by design |
 | Output quality (look, feel, sound, craft against the bar) | 4 | run: leveled merge equals the installed Bashed Patch on 167/167 shared lists (0.3.0, merge code unchanged except stale-list removal); run: a reused merge target now drops a list that is no longer contested (tests.test_records) |
-| Robustness (errors, edge cases, bad input, other mods/apps) | 4 | cmd: python tests/run_tests.py (hostile-input suites test_formats and test_write_paths); run: a 5 KB faked Spriggit stack keeps the failing YAML path, file and next command (ToolFailureExcerptTests) |
-| Code and data health (structure, no dead or copied leftovers) | 4 | cmd: f4forge verify --quick (version mirrors, tool lock, payload); run: .cbmignore removed, PLAN finished rows archived, AGENTS.md 4.9 KB with every claim under a test |
+| Robustness (errors, edge cases, bad input, other mods/apps) | 4 | cmd: python tests/run_tests.py (hostile-input suites test_formats and test_write_paths); run: a 5 KB faked Spriggit stack keeps the failing YAML path, file and next command (ToolFailureExcerptTests); run: tools pin hashes the new tag's asset when an earlier tag's copy of the same name is cached (ToolsDownloadTests) |
+| Code and data health (structure, no dead or copied leftovers) | 4 | cmd: f4forge verify --quick (version mirrors, tool lock, payload); run: upstream watch scan of upstreams.json shows no pending or unknown row (F4SE source held on its release tag with the reason); AGENTS.md 4.9 KB with every claim under a test |
 | Install, docs and packaging (a stranger can use it) | 4 | run: Install.ps1 under Windows PowerShell 5.1 with PSModulePath cleared, as START-HERE.bat runs it, then f4forge doctor; run: the installer dry run test; run: documented files are tracked and not export-ignored (ReleaseContentsTests); seen: v0.4.0 release assets match their `.sha256`, the attestation verifies and a local rebuild is byte-identical |
 | Evidence (what was really run or seen, not assumed) | 4 | cmd: f4forge verify lists skipped and degraded checks by name and never counts them as passes; NOT RUN tiers named in STATE.md and PLAN.md |
 
