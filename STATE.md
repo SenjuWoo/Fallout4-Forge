@@ -1,6 +1,6 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.4.0 (released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Version: 0.4.1 (committed, release in progress). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
 - Latest release: v0.4.0 at 873486f. Every release and its assets: `gh release list`, CHANGELOG.md.
 - Open work: PLAN.md. Release path: docs/RELEASE.md. Agent contract: AGENTS.md.
 
@@ -36,7 +36,8 @@ starts with this file and `f4forge verify --quick` (`failures` must be empty).
   was seen under heavy disk load (normal: about 1.5 s).
 - Blender stale-output check and the installer's skill-backup pruning and `-RemoveHome` stop are covered by mocks
   or parse checks only.
-- commonlibf4 pin is one commit range behind upstream; pins move only through `tools pin` and the native CI job.
+- Pins move through `tools pin` (release assets) or a lock edit plus `tools sync` (clones), proven by the native and
+  worker CI jobs; `upstreams.json` records each upstream and every deliberate hold (F4SE source stays on v0.7.9).
 - Python 3.10 is past its end of life but still passes CI; `requires-python` stays at 3.10 until it stops passing.
 - Animation (HKX) and interface (SWF) are knowledge-only; Creation Kit jobs and CKPE deployment are dry runs only.
 - Agent shells started by a packaged desktop app redirect %LOCALAPPDATA% writes; `doctor` shows it under

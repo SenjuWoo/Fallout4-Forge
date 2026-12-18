@@ -464,6 +464,25 @@ class ToolsDownloadTests(WriteBase):
             self.T.download(self.server.url("big.bin"), self.tmp / "cap.bin", max_bytes=1000)
         self.assertFalse((self.tmp / "cap.bin").exists())
 
+    def test_pin_hashes_the_asset_the_new_tag_serves_not_a_cached_one(self):
+        # DirectXTex ships texconv.exe under the same name in every release: a copy cached by an earlier pin must
+        # not be hashed for the new tag (with GitHub's digest it was refused, without one it was pinned).
+        served = write(self.www / "tool.exe", b"new release bytes")
+        new = hashlib.sha256(served.read_bytes()).hexdigest()
+        for digest in (f"sha256:{new}", None):
+            write(self.home / "downloads" / "demo" / "tool.exe", b"old release bytes")
+            lock_path = self.tmp / "lock.json"
+            lock_path.write_text(json.dumps({"tools": [{
+                "id": "demo", "kind": "github_release", "repo": "o/r", "tag": "v2", "folder": "Demo",
+                "assets": [{"name": "tool.exe", "sha256": "0" * 64, "extract": False,
+                            "url": self.server.url("tool.exe")}]}]}), encoding="utf-8")
+            info = {"assets": [{"name": "tool.exe", "digest": digest}]}
+            with mock.patch.object(self.T, "github_release_info", return_value=info):
+                out = self.T.pin("demo", lock_path=lock_path, approve=True)
+            self.assertEqual(out["assets"][0]["sha256"], new, digest)
+            self.assertEqual(json.loads(lock_path.read_text(encoding="utf-8"))["tools"][0]["assets"][0]["sha256"],
+                             new, digest)
+
 
 class ModInspectTests(WriteBase):
     def test_zip_total_size_cap(self):

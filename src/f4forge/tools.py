@@ -643,8 +643,11 @@ def pin(tid: str, lock_path: Path | None = None, approve: bool = False) -> dict:
     try:
         for a in assets_of(t):
             p = cache / a["name"]
-            if not p.is_file():
-                download(asset_url(t, a), p)
+            # The cache is keyed by asset name, not by tag (texconv.exe in every DirectXTex release): pin always
+            # hashes what the pinned tag serves now, so an earlier tag's copy or partial download is dropped first.
+            p.unlink(missing_ok=True)
+            p.with_name(p.name + ".part").unlink(missing_ok=True)
+            download(asset_url(t, a), p)
             h = sha256_file(p)
             d = digests.get(a["name"])
             if d and d.startswith("sha256:") and d[7:] != h:

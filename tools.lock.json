@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-01",
+  "updated": "2026-12-17",
   "note": "Pinned tool set. github_release assets are verified by SHA-256 before extraction; git_clone entries by commit. Installed and path entries are referenced in place, never copied.",
   "tools": [
     {
@@ -93,27 +93,27 @@
       "kind": "github_release",
       "role": "texconv, texdiag, texassemble",
       "repo": "microsoft/DirectXTex",
-      "tag": "may2026",
+      "tag": "dec2026",
       "assets": [
         {
           "name": "texconv.exe",
-          "sha256": "dcfdec10244e02cf5037fba089c55fb7e1326b1c8181742d77d15fa5cb5eef06",
+          "sha256": "0b45ededa2cd2ef99e90bdbbc4c201ed96e1cf6497ce188c8a6aedca91f7fa3c",
           "extract": false
         },
         {
           "name": "texdiag.exe",
-          "sha256": "411c303c98ba73e4423376f717ac139347dd749bf80a7fc1a22368ab1088ff56",
+          "sha256": "0148eb9e284d3f9e21e792f289c544d83588710594c78f362a69533e1359cd8b",
           "extract": false
         },
         {
           "name": "texassemble.exe",
-          "sha256": "324721a80cf954eccfd888a6c587f6602146f043a01d0181af25884c549e8f46",
+          "sha256": "b9ae780f38f427604ef71717a7d4468e37ac9ca1cb50514caa9d367f9b4a8fac",
           "extract": false
         }
       ],
-      "folder": "DirectXTex may2026",
+      "folder": "DirectXTex dec2026",
       "exe": "texconv.exe",
-      "exe_sha256": "dcfdec10244e02cf5037fba089c55fb7e1326b1c8181742d77d15fa5cb5eef06",
+      "exe_sha256": "0b45ededa2cd2ef99e90bdbbc4c201ed96e1cf6497ce188c8a6aedca91f7fa3c",
       "probe": [],
       "probe_expect": "DirectX Texture Converter",
       "license": "MIT",
@@ -233,7 +233,7 @@
       "kind": "git_clone",
       "role": "CommonLibF4 (GPL-3.0 with modding exception)",
       "repo": "libxse/commonlibf4",
-      "commit": "6d90954ce8104b6a77564da707faef710bbe57cf",
+      "commit": "5bf0ee911e9a4218638617271940cc4103a52e97",
       "submodules": true,
       "folder": "CommonLibF4",
       "license": "GPL-3.0 with modding exception",
@@ -274,7 +274,7 @@
       "kind": "nuget",
       "role": "records worker library",
       "package": "Mutagen.Bethesda.Fallout4",
-      "version": "0.54.4",
+      "version": "0.55.0",
       "license": "GPL-3.0",
       "routes": [
         "plugin-record"

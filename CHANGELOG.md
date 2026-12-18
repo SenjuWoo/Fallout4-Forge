@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.1 - 2026-12-17
+
+Pin updates: CommonLibF4, DirectXTex, Mutagen and xmake move to their current upstream versions, each rebuilt and
+run on the new version. `tools pin` no longer hashes an earlier release's cached copy of an asset.
+
+- CommonLibF4 6d90954c -> 5bf0ee91 (six upstream commits: header fixes for default objects, leveled lists, null
+  reads and BSTArray const reverse iterators). `native new` and `native build` rebuild the template with it; the DLL
+  exports `F4SEPlugin_Load`, `F4SEPlugin_Preload` and `F4SEPlugin_Version`.
+- DirectXTex may2026 -> dec2026 (texconv, texdiag, texassemble; BC4/BC5 decompression handling and hardened DDS and
+  pitch parsing upstream). The new hashes match GitHub's published digests.
+- Mutagen.Bethesda.Fallout4 0.54.4 -> 0.55.0 in the records worker (Fallout 4 round-trip fixes; Noggog.CSharpExt
+  5.0 and Loqui 4.0 come with it). The lock file was regenerated with `dotnet restore --force-evaluate`; the worker
+  still targets net10.0, which 0.55.0 supports.
+- xmake 3.1.3 is the version the native build is recorded with (CI already set up 3.1.3).
+- `tools pin` downloads every asset fresh: the download cache is keyed by asset name, so a DirectXTex
+  `texconv.exe` cached by an earlier pin was hashed for the new tag (refused when GitHub publishes a digest, pinned
+  silently when it does not).
+- `upstreams.json` records the rest: the F4SE source stays on tag v0.7.9 (the installed F4SE; master's one newer
+  commit changes runtime code only), DirectXTex is read by hand because its month-name tags do not compare as
+  versions, Mutagen is watched through its GitHub releases, CMT's repository is archived with 0.6.4 as its final
+  release, and CKPE's rolling tag still serves the pinned asset.
+
 ## 0.4.0 - 2026-12-15
 
 Tool failures keep their cause, a reused leveled-merge target drops stale lists, and the agent contract meets the

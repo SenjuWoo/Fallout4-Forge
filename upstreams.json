@@ -40,10 +40,11 @@
     },
     {
       "id": "directxtex",
-      "kind": "github-release",
-      "source": "microsoft/DirectXTex",
-      "tested": "may2026",
-      "adopt": "tools.lock.json"
+      "kind": "manual",
+      "source": "https://github.com/microsoft/DirectXTex/releases",
+      "tested": "dec2026",
+      "adopt": "tools.lock.json",
+      "note": "Release tags are month names (may2026, dec2026), which do not compare as versions; the newest shows in gh release list -R microsoft/DirectXTex. Pinned by tag and SHA-256 in tools.lock.json (f4forge tools pin --only directxtex)."
     },
     {
       "id": "pynifly",
@@ -74,7 +75,7 @@
       "source": "wxMichael/Collective-Modding-Toolkit",
       "tested": "0.6.4",
       "adopt": "tools.lock.json",
-      "note": "Optional tool."
+      "note": "Optional tool. Upstream repository archived 2026-11-18; 0.6.4 is its final release."
     },
     {
       "id": "classic",
@@ -88,7 +89,7 @@
       "id": "commonlibf4",
       "kind": "github-commit",
       "source": "libxse/commonlibf4",
-      "tested": "6d90954ce8104b6a77564da707faef710bbe57cf",
+      "tested": "5bf0ee911e9a4218638617271940cc4103a52e97",
       "adopt": "tools.lock.json",
       "note": "Cloned at the pinned commit with submodules."
     },
@@ -105,15 +106,17 @@
       "source": "ianpatt/f4se",
       "tested": "4692e9bba0f87d8b8d1a0b79110bf212f2b2ada7",
       "adopt": "tools.lock.json",
-      "note": "F4SE source at tag v0.7.9."
+      "note": "F4SE source at tag v0.7.9.",
+      "hold": "master is one commit past tag v0.7.9 (6f6a7caa: a fix in f4se/PapyrusSerialization.cpp, runtime code only). The forge reads the .psc scripts and PluginAPI.h of the F4SE release installed with the game (0.7.9), so the pin stays on the tag; lifted by a new F4SE release tag installed with the game.",
+      "hold_at": "6f6a7caa9aeaebc957a70d934b6ab6b80eb768b2"
     },
     {
       "id": "mutagen",
-      "kind": "manual",
-      "source": "NuGet: Mutagen.Bethesda.Fallout4",
-      "tested": "0.54.4",
+      "kind": "github-release",
+      "source": "Mutagen-Modding/Mutagen",
+      "tested": "0.55.0",
       "adopt": "workers/F4Forge.Records/packages.lock.json",
-      "note": "NuGet package pinned in the records worker lock file; no NuGet kind exists."
+      "note": "NuGet Mutagen.Bethesda.Fallout4, pinned in the records worker csproj and packages.lock.json; its GitHub releases carry the NuGet version numbers."
     },
     {
       "id": "ckpe",
@@ -121,7 +124,7 @@
       "source": "https://github.com/Perchik71/Creation-Kit-Platform-Extended",
       "tested": "ckpe-fo4-master-a2abacd8.zip",
       "adopt": "tools.lock.json",
-      "note": "Optional; rolling 'release' tag, asset name pinned by SHA-256 in tools.lock.json."
+      "note": "Optional; rolling 'release' tag, asset name pinned by SHA-256 in tools.lock.json. Checked 2026-12-17: the tag still serves this asset with the pinned SHA-256 (gh release view release -R Perchik71/Creation-Kit-Platform-Extended)."
     },
     {
       "id": "fallout4-runtime",
@@ -159,7 +162,7 @@
       "id": "xmake",
       "kind": "github-release",
       "source": "xmake-io/xmake",
-      "tested": "v3.1.2",
+      "tested": "v3.1.3",
       "adopt": "src/f4forge/knowledge/facts.json",
       "note": "Optional; native plugin builds; the forge asks for xmake 3.0+."
     },
