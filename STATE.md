@@ -1,18 +1,20 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.4.1 (committed, release in progress). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
-- Latest release: v0.4.0 at 873486f. Every release and its assets: `gh release list`, CHANGELOG.md.
+- Version: 0.4.1 (released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
+- Latest release: v0.4.1 at ea879b3. Every release and its assets: `gh release list`, CHANGELOG.md.
 - Open work: PLAN.md. Release path: docs/RELEASE.md. Agent contract: AGENTS.md.
 
 ## Last known good
 
-- v0.4.0 at 873486f: `f4forge verify` exit 0, failures empty, 0 degraded (counts and times: see its output). CI
-  and CodeQL (actions, python, csharp) green on that commit; Dependabot, code-scanning and secret-scanning 0 open.
-  The release workflow published the zip, `.sha256`, manifest and receipt; the downloaded zip matches its
-  `.sha256`, `gh attestation verify` passes and a local `scripts/release.py --ref v0.4.0` build is byte-identical.
-- Installed from that tree: `Install.ps1` run as documented (Windows PowerShell 5.1, PSModulePath cleared) exit 0;
-  `f4forge --version` 0.4.0 on PATH; `f4forge doctor` exit 0 with every installed skill copy `match`. Records
-  worker rebuilt from this source.
+- v0.4.1 at ea879b3: `f4forge verify` exit 0, failures empty (one degraded check before the install: installed skill
+  copies one version behind). CI (all 13 jobs, native build on CommonLibF4 5bf0ee91 and the worker on Mutagen
+  0.55.0) and CodeQL green on that commit; Dependabot, code-scanning and secret-scanning 0 open. The release
+  workflow published the zip, `.sha256`, manifest and receipt; the downloaded zip matches its `.sha256`,
+  `gh attestation verify` passes and a local `scripts/release.py --ref v0.4.1` build is byte-identical.
+- Installed from that tree: `START-HERE.bat` (Windows PowerShell 5.1 runs `Install.ps1`) exit 0 with 243 tests OK;
+  `f4forge --version` 0.4.1 on PATH; `f4forge doctor` exit 0, every section ok, every installed skill copy `match`.
+  Records worker rebuilt from this source; `f4forge index` rebuilt (538 plugins, 467,202 records).
+- Upstream watch: no pending or unknown row; F4SE source held on tag v0.7.9 (reason in `upstreams.json`).
 - Installed truth read by `f4forge game`: runtime 1.11.240.0, F4SE 0.7.9 matching, Creation Kit 1.11.246.0.
 - Load and gameplay tiers: NOT RUN (the forge never claims them).
 
