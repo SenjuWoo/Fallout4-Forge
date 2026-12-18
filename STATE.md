@@ -3,6 +3,8 @@
 - Version: 0.4.1 (released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
 - Latest release: v0.4.1 at ea879b3. Every release and its assets: `gh release list`, CHANGELOG.md.
 - Open work: PLAN.md. Release path: docs/RELEASE.md. Agent contract: AGENTS.md.
+- After v0.4.1 on main (maintainer docs and a test constant, no release): AGENTS.md gained the learning-loop rule (2026-12-18): lessons are judged on their merits, and what is learned about another owner's work goes to that owner through the bundle's `lesson.py drop`; the stale `FIELD-REPORTS.md`
+  ignore rule is gone.
 
 ## Last known good
 

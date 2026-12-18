@@ -8,6 +8,5 @@ dist/
 *.log
 .pytest_cache/
 LOCAL.md
-FIELD-REPORTS.md
 bin/
 obj/

@@ -1719,7 +1719,7 @@ class ReleaseContentsTests(unittest.TestCase):
     """Every repository file the agent docs, the README or the skill name ships in the release zip, which is
     `git archive` of the tracked files (scripts/release.py): it must exist, be tracked and not be export-ignored."""
     DOCS = ("AGENTS.md", "CLAUDE.md", "README.md", "skills/fallout4-forge/SKILL.md", "docs/RELEASE.md")
-    LOCAL_ONLY = {"LOCAL.md", "lesson-inbox", "FIELD-REPORTS.md", ".venv"}
+    LOCAL_ONLY = {"LOCAL.md", "lesson-inbox", ".venv"}
     DIRS = ("src", "tests", "scripts", "docs", "skills", "workers", ".github")
 
     def named(self) -> set[str]:

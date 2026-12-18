@@ -12,7 +12,9 @@ For agents working on this repository (the forge itself). Agents *using* the for
 - `src/f4forge/knowledge/facts.json`: every game or format fact with tier, source and the command that re-reads it.
 - `tools.lock.json` and `workers/F4Forge.Records/packages.lock.json`: the pins. `docs/BUNDLE-ROW.md`: hand-off rows
   for the bundle maintainer; this repository never edits the bundle.
-- `lesson-inbox/` (local, never committed): read it first; close each lesson with `lesson.py done`, never by hand.
+- `lesson-inbox/` (local, never committed): read it before working and take each lesson on its merits: a defect gets
+  a failing test and a fix, anything else that holds is applied, the rest is rejected with its reason. Close each
+  with `lesson.py done <file> --into "<commit or file>"` (or `--into "rejected: <reason>"`), never by hand.
 - Machine detail lives only in the git-ignored `LOCAL.md`; tracked files carry no drive path, user folder or
   account name, and the owner is named only as SenjuWoo (hygiene tests).
 
@@ -63,5 +65,6 @@ For agents working on this repository (the forge itself). Agents *using* the for
 - Evidence tiers cap every claim: static, compile, package. Load and gameplay stay NOT RUN.
 - Knowledge-only areas get no writer: animation (HKX), interface (SWF); voice and previs need the Creation Kit.
 - A fact enters facts.json only with a tier and a source; `unverified` facts are never enforced.
-- Other forges are read-only; file a defect found in one with the bundle's `field_report.py`.
+- Other forges are read-only. Whatever you learn about another owner's tool, forge or skill that the next agent
+  should not have to rediscover goes to that owner with the bundle's `lesson.py drop <owner>`; a defect is one case.
 - Run installs and state-writing commands from an ordinary terminal, not a packaged app's shell.
