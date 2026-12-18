@@ -1,0 +1,199 @@
+{
+  "schema": 1,
+  "owner": "fallout4-forge",
+  "upstreams": [
+    {
+      "id": "pyyaml",
+      "kind": "pypi",
+      "source": "PyYAML",
+      "tested": "6",
+      "adopt": "pyproject.toml",
+      "note": "Range pin (>=6); lower bound recorded as tested."
+    },
+    {
+      "id": "xedit",
+      "kind": "github-release",
+      "source": "TES5Edit/TES5Edit",
+      "tested": "xedit-4.1.5f",
+      "adopt": "tools.lock.json"
+    },
+    {
+      "id": "spriggit",
+      "kind": "github-release",
+      "source": "Mutagen-Modding/Spriggit",
+      "tested": "0.41.0",
+      "adopt": "tools.lock.json"
+    },
+    {
+      "id": "champollion",
+      "kind": "github-release",
+      "source": "Orvid/Champollion",
+      "tested": "v1.3.2",
+      "adopt": "tools.lock.json"
+    },
+    {
+      "id": "caprica",
+      "kind": "github-release",
+      "source": "Orvid/Caprica",
+      "tested": "v0.3.0",
+      "adopt": "tools.lock.json"
+    },
+    {
+      "id": "directxtex",
+      "kind": "github-release",
+      "source": "microsoft/DirectXTex",
+      "tested": "may2026",
+      "adopt": "tools.lock.json"
+    },
+    {
+      "id": "pynifly",
+      "kind": "github-release",
+      "source": "BadDogSkyrim/PyNifly",
+      "tested": "V30.4.0",
+      "adopt": "tools.lock.json"
+    },
+    {
+      "id": "nifskope",
+      "kind": "github-release",
+      "source": "fo76utils/nifskope",
+      "tested": "v2.0.dev11-20251230",
+      "adopt": "tools.lock.json",
+      "note": "Optional tool."
+    },
+    {
+      "id": "loot",
+      "kind": "github-release",
+      "source": "loot/loot",
+      "tested": "0.29.2",
+      "adopt": "tools.lock.json",
+      "note": "Optional tool."
+    },
+    {
+      "id": "cmt",
+      "kind": "github-release",
+      "source": "wxMichael/Collective-Modding-Toolkit",
+      "tested": "0.6.4",
+      "adopt": "tools.lock.json",
+      "note": "Optional tool."
+    },
+    {
+      "id": "classic",
+      "kind": "github-release",
+      "source": "evildarkarchon/CLASSIC-Fallout4",
+      "tested": "9.1.0",
+      "adopt": "tools.lock.json",
+      "note": "Optional tool."
+    },
+    {
+      "id": "commonlibf4",
+      "kind": "github-commit",
+      "source": "libxse/commonlibf4",
+      "tested": "6d90954ce8104b6a77564da707faef710bbe57cf",
+      "adopt": "tools.lock.json",
+      "note": "Cloned at the pinned commit with submodules."
+    },
+    {
+      "id": "commonlibf4-template",
+      "kind": "github-commit",
+      "source": "libxse/commonlibf4-template",
+      "tested": "e70c24ab6d1b12478a9fc09ff99aedb73d1f394a",
+      "adopt": "tools.lock.json"
+    },
+    {
+      "id": "f4se-src",
+      "kind": "github-commit",
+      "source": "ianpatt/f4se",
+      "tested": "4692e9bba0f87d8b8d1a0b79110bf212f2b2ada7",
+      "adopt": "tools.lock.json",
+      "note": "F4SE source at tag v0.7.9."
+    },
+    {
+      "id": "mutagen",
+      "kind": "manual",
+      "source": "NuGet: Mutagen.Bethesda.Fallout4",
+      "tested": "0.54.4",
+      "adopt": "workers/F4Forge.Records/packages.lock.json",
+      "note": "NuGet package pinned in the records worker lock file; no NuGet kind exists."
+    },
+    {
+      "id": "ckpe",
+      "kind": "manual",
+      "source": "https://github.com/Perchik71/Creation-Kit-Platform-Extended",
+      "tested": "ckpe-fo4-master-a2abacd8.zip",
+      "adopt": "tools.lock.json",
+      "note": "Optional; rolling 'release' tag, asset name pinned by SHA-256 in tools.lock.json."
+    },
+    {
+      "id": "fallout4-runtime",
+      "kind": "manual",
+      "source": "Fallout 4 (Steam)",
+      "tested": "1.11.240.0",
+      "adopt": "src/f4forge/knowledge/facts.json",
+      "note": "Version shows in f4forge game (runtime.version)."
+    },
+    {
+      "id": "creation-kit",
+      "kind": "manual",
+      "source": "Creation Kit (Bethesda)",
+      "tested": "1.11.246.0",
+      "adopt": "src/f4forge/knowledge/facts.json",
+      "note": "Version shows in f4forge game (creation_kit.tools)."
+    },
+    {
+      "id": "material-editor",
+      "kind": "manual",
+      "source": "https://www.nexusmods.com/fallout4/mods/3635",
+      "tested": "1.9.0",
+      "adopt": "LOCAL.md",
+      "note": "Optional; Nexus download only, GitHub release v1.9.0 has no asset; version stated in LOCAL.md."
+    },
+    {
+      "id": "blender",
+      "kind": "manual",
+      "source": "Blender (blender.org)",
+      "tested": "5.3.0",
+      "adopt": "src/f4forge/knowledge/facts.json",
+      "note": "Optional; version shows in blender --version; PyNifly headless route tested on 5.3."
+    },
+    {
+      "id": "xmake",
+      "kind": "github-release",
+      "source": "xmake-io/xmake",
+      "tested": "v3.1.2",
+      "adopt": "src/f4forge/knowledge/facts.json",
+      "note": "Optional; native plugin builds; the forge asks for xmake 3.0+."
+    },
+    {
+      "id": "dotnet-sdk",
+      "kind": "manual",
+      "source": "https://dotnet.microsoft.com/download",
+      "tested": "10.0",
+      "adopt": "workers/F4Forge.Records/F4Forge.Records.csproj",
+      "note": "Records worker targets net10.0; SDK 10.0.403/404 listed in LOCAL.md."
+    },
+    {
+      "id": "bsarch",
+      "kind": "manual",
+      "source": "https://www.nexusmods.com/newvegas/mods/64745",
+      "tested": "unpinned",
+      "adopt": "tools.lock.json",
+      "note": "Optional; Nexus download only."
+    },
+    {
+      "id": "bethini",
+      "kind": "manual",
+      "source": "https://www.nexusmods.com/site/mods/631",
+      "tested": "unpinned",
+      "adopt": "tools.lock.json",
+      "note": "Optional; Nexus download only."
+    },
+    {
+      "id": "xlodgen",
+      "kind": "manual",
+      "source": "xLODGen (STEP forum page)",
+      "tested": "unpinned",
+      "adopt": "tools.lock.json",
+      "note": "Optional; forum download only."
+    }
+  ]
+}
