@@ -5,6 +5,10 @@
 - Open work: PLAN.md. Release path: docs/RELEASE.md. Agent contract: AGENTS.md.
 - After v0.4.1 on main (maintainer docs and a test constant, no release): AGENTS.md gained the learning-loop rule (2026-12-18): lessons are judged on their merits, and what is learned about another owner's work goes to that owner through the bundle's `lesson.py drop`; the stale `FIELD-REPORTS.md`
   ignore rule is gone.
+- 2026-12-18: doctor showed the Codex skill copy absent (that provider's skills folder had been emptied); `Install.ps1`
+  re-run (243 tests OK), `f4forge doctor` exit 0, every section ok, all six installed skill copies `match`. The installer
+  refused to run from an agent shell the desktop app started (AppData redirect probe), as designed; it was run from a
+  process started outside the app container.
 
 ## Last known good
 
