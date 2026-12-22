@@ -7,7 +7,7 @@ every release or any change that touches what is scored here.
 Version: 0.5.0
 Commit: 067854a
 Date: 2026-12-22
-Assessor: claude-opus-5-6, owner update pass: used the forge as a new agent would, fixed what failed, ran the suite and the gate; not an independent reviewer
+Assessor: maintainer pass on 0.5.0 before release: used the forge as a new agent would, fixed what failed, ran the suite and the gate; not an independent reviewer
 Verdict: solid
 Bar: Wrye Bash, FO4Edit and Spriggit for the record work they wrap; the fleet standard (FLEET.md) for the agent surface
 
