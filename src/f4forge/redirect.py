@@ -192,7 +192,9 @@ def home_write_block(home: Path) -> str | None:
 
 
 def main() -> int:
-    res = check()
+    # Probe where the installer writes. A forge home that already exists can be outside the redirection even when a
+    # new top-level %LOCALAPPDATA% folder is not, so an update from an agent's shell works; a first install stops.
+    res = home_check(_default_home(Path(os.environ["LOCALAPPDATA"]) if os.environ.get("LOCALAPPDATA") else None))
     if res["redirected"]:
         print(f"{MESSAGE} [{'; '.join(r['detail'] for r in res['reasons'])}]", file=sys.stderr)
         return 2

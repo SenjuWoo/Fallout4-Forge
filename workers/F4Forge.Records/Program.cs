@@ -137,6 +137,61 @@ internal static class Program
         return o;
     }
 
+    // Records the engine creates itself: no plugin holds them, yet links to them are valid. The table is xEdit's
+    // Core/Hardcoded/Fallout4.esp at tag xedit-4.1.5f, plus the player reference (00000014).
+    private const string EngineRecords =
+        "14:PLYR:PlayerRef 1A:EYES:eyeReanimate 1C:BPTD:PlayerBodyPartData 31:DOBJ:DefaultObjectManager " +
+        "5B:SMBN:Root 63:GLOB:PlayCredits 176:MESG:HelpChargenTagSkills 179:MESG:HelpDialogue " +
+        "276:IPDS:DefaultImpactDataSet 2BC:AVIF:Aggression 2BD:AVIF:Confidence 2BE:AVIF:Energy 2BF:AVIF:Morality " +
+        "2C1:AVIF:Assistance 2CA:AVIF:AttackConditionAlt1 2CB:AVIF:AttackConditionAlt2 " +
+        "2CE:AVIF:RotationSpeedCondition 2CF:AVIF:AttackConditionAlt3 2D0:AVIF:WorkshopPowerConnection " +
+        "2D1:AVIF:WorkshopID 2D2:AVIF:AnimationMult 2D3:AVIF:WeapReloadSpeedMult 2D6:AVIF:UnusedStamina " +
+        "2D8:AVIF:ActionPointsRate 2D9:AVIF:ConditionRate 2DB:AVIF:RadsRate 2DD:AVIF:CritChance " +
+        "2DE:AVIF:MeleeDamage 2E0:AVIF:Mass 2E2:AVIF:VoiceRate 2E8:AVIF:MagicResist 2EC:AVIF:Suspicious " +
+        "2ED:AVIF:BloodyMess 2EE:AVIF:RadHealthMax 2EF:AVIF:PowerArmorHeadCondition " +
+        "2F0:AVIF:PowerArmorTorsoCondition 2F1:AVIF:PowerArmorLeftArmCondition 2F2:AVIF:Paralysis " +
+        "2F4:AVIF:NightEye 2F5:AVIF:DetectLifeRange 2F7:AVIF:WaterWalking 2F9:AVIF:Fame 2FA:AVIF:Infamy " +
+        "2FB:AVIF:JumpingBonus 2FC:AVIF:WardPower 2FD:AVIF:RightItemCharge 2FE:AVIF:ArmorPerks " +
+        "2FF:AVIF:ShieldPerks 300:AVIF:WardDeflection 301:AVIF:Variable01 302:AVIF:Variable02 303:AVIF:Variable03 " +
+        "304:AVIF:Variable04 305:AVIF:Variable05 306:AVIF:Variable06 307:AVIF:Variable07 308:AVIF:Variable08 " +
+        "309:AVIF:Variable09 30A:AVIF:Variable10 30B:AVIF:BowSpeedBonus 30C:AVIF:FavorActive " +
+        "30D:AVIF:FavorsPerDay 30E:AVIF:FavorsPerDayTimer 30F:AVIF:LeftItemCharge 310:AVIF:AbsorbChance " +
+        "311:AVIF:Blindness 312:AVIF:weaponSpeedMult 313:AVIF:ShoutRecoveryMult 314:AVIF:BowStaggerBonus " +
+        "315:AVIF:Telekinesis 316:AVIF:FavorPointsBonus 317:AVIF:LastBribedIntimidated 318:AVIF:LastFlattered " +
+        "319:AVIF:MovementNoiseMult 31A:AVIF:BypassVendorStolenCheck 31B:AVIF:BypassVendorKeywordCheck " +
+        "31C:AVIF:WaitingForPlayer 31D:AVIF:SkillMagAV01 31E:AVIF:SkillMagAV02 31F:AVIF:SkillMagAV03 " +
+        "320:AVIF:SkillMagAV04 321:AVIF:SkillMagAV05 322:AVIF:SkillMagAV06 323:AVIF:SkillMagAV07 " +
+        "324:AVIF:SkillMagAV08 325:AVIF:SkillMagAV09 326:AVIF:SkillMagAV10 327:AVIF:SkillMagAV11 " +
+        "328:AVIF:SkillMagAV12 329:AVIF:SkillMagAV13 32A:AVIF:SkillMagAV14 32B:AVIF:SkillMagAV15 32C:AVIF:KARMA " +
+        "32D:AVIF:Deafness 32E:AVIF:PowerGenerated 32F:AVIF:PowerRadiation 330:AVIF:PowerRequired 331:AVIF:Food " +
+        "332:AVIF:Water 334:AVIF:Bed 335:AVIF:Happiness 336:AVIF:Artillery 337:AVIF:WorkshopItemOverlap " +
+        "338:AVIF:LogicOperation 339:AVIF:WorkshopItemClampDirection 33A:AVIF:WorkshopItemZOffset " +
+        "33B:AVIF:WorkshopActorWounded 33C:AVIF:WorkshopPlayerOwned 33D:AVIF:WorkshopStackableItem " +
+        "33E:AVIF:WorkshopSnapPointRadius 33F:AVIF:WorkshopAnythingIsGround 340:AVIF:IgnorePlayerWhileFrenzied " +
+        "341:AVIF:leftWeaponSpeedMult 342:AVIF:DragonSouls 343:AVIF:CombatHealthRegenMult " +
+        "345:AVIF:FollowerDistance 346:AVIF:FollowerStance 347:AVIF:FollowerStanceAllowCombatOverride " +
+        "348:AVIF:WorkshopCurrentTriangles 349:AVIF:WorkshopMaxTriangles 34A:AVIF:WorkshopCurrentDraws " +
+        "34B:AVIF:WorkshopMaxDraws 34D:AVIF:WorkshopIgnoreSimpleIntersections " +
+        "34E:AVIF:WorkshopAllowUnsupportedStacking 34F:AVIF:Fatigue 350:AVIF:FatigueAPMax 351:AVIF:FatigueRate " +
+        "352:AVIF:FatigueRateMult 353:AVIF:LogicOutput 354:AVIF:WorkshopSnapTransmitsPower 355:AVIF:RadsRateMult " +
+        "356:AVIF:DragonRend 357:AVIF:AttackDamageMult 359:AVIF:ActionPointsRateMult 35A:AVIF:ConditionRateMult " +
+        "35C:AVIF:PowerArmorBattery 35D:AVIF:PowerArmorRightArmCondition 35E:AVIF:PowerArmorLeftLegCondition " +
+        "35F:AVIF:ReflectDamage 360:AVIF:CraftingAbilityGeneral 361:AVIF:CraftingAbilityExplosives " +
+        "362:AVIF:CraftingAbilityGuns 363:AVIF:CraftingAbilityMechanics 364:AVIF:CraftingAbilityMedicine " +
+        "365:AVIF:CraftingAbilityMelee 366:AVIF:CraftingAbilityScience 367:AVIF:CraftingAbilitySurvival " +
+        "368:AVIF:ComponentUsageMultChemical 369:AVIF:ComponentUsageMultMetallic " +
+        "36A:AVIF:ComponentUsageMultOrganic 36B:AVIF:ComponentUsageMultTechnical 373:AVIF:AvailableCondition1 " +
+        "374:AVIF:AvailableCondition2 376:AVIF:OneHandedWeapons 377:AVIF:TwoHandedWeapons 378:AVIF:Marksman " +
+        "379:AVIF:Block 37A:AVIF:Smithing 37B:AVIF:HeavyArmor 37C:AVIF:LightArmor 37D:AVIF:PickPocket " +
+        "37E:AVIF:Lockpicking 37F:AVIF:Sneak 380:AVIF:Alchemy 381:AVIF:Speechcraft 382:AVIF:Alteration " +
+        "383:AVIF:Conjuration 384:AVIF:Destruction 385:AVIF:Illusion 386:AVIF:Restoration 387:AVIF:Enchanting " +
+        "388:AVIF:PowerArmorRightLegCondition 389:AVIF:VANSPerk";
+
+    private static readonly HashSet<uint> EngineIds = EngineRecords.Split(' ').Select(x => System.Convert.ToUInt32(x.Split(':')[0], 16)).ToHashSet();
+
+    private static bool IsEngineRecord(FormKey key) =>
+        EngineIds.Contains(key.ID) && key.ModKey.FileName.String.Equals("Fallout4.esm", StringComparison.OrdinalIgnoreCase);
+
     private static FormKey ParseFormKey(string s) =>
         FormKey.TryFactory(s, out var fk) ? fk : throw new Failure($"not a FormKey: {s}", "use <6 hex digits>:<Plugin.esm>, e.g. 004822:Fallout4.esm");
 
@@ -370,7 +425,9 @@ internal static class Program
     private static bool IsLight(IModGetter mod, string target) =>
         ((IModFlagsGetter)mod).IsSmallMaster || target.EndsWith(".esl", StringComparison.OrdinalIgnoreCase);
 
-    // The one FormID allocator (records new and patch op "new"): the next free object ID at or above the floor.
+    // The one FormID allocator (records new and patch op "new"): the next free object ID from 0x800 up. The range below
+    // (floor 0x001, only valid with a master) is used when a light plugin is full, not before: a plugin that holds no
+    // override yet is written without masters, and its records would then sit outside the allowed range.
     private static IMajorRecord Allocate(Fallout4Mod mod, string target, string sig, string edid, int floor)
     {
         var getter = GetterFor(sig);
@@ -378,16 +435,22 @@ internal static class Program
         IGroup group;
         try { group = mod.GetTopLevelGroup(setter); }
         catch (ArgumentException) { throw new Failure($"{sig} records live inside a parent record and cannot be created on their own here", "create them in the Creation Kit"); }
-        var next = Math.Max(mod.ModHeader.Stats.NextFormID, (uint)floor);
+        var next = Math.Max(mod.ModHeader.Stats.NextFormID, 0x800u);
         var used = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey == mod.ModKey).Select(r => r.FormKey.ID).ToHashSet();
         while (used.Contains(next)) next++;
+        if (IsLight(mod, target) && next > 0xFFF)
+        {
+            for (next = 0x800; next <= 0xFFF && used.Contains(next); next++) { }
+            if (next > 0xFFF) for (next = (uint)floor; next < 0x800 && used.Contains(next); next++) { }
+            if (next == 0x800) next = 0x1000;
+        }
         if (IsLight(mod, target) && next > 0xFFF) throw new Failure("no free light-plugin FormID left (max 0xFFF)", "split the plugin or drop the ESL flag");
         var concrete = typeof(Fallout4Mod).Assembly.GetType(setter.Namespace + "." + setter.Name.Substring(1))
             ?? throw new Failure($"no concrete class for {setter.Name}");
         var rec = (IMajorRecord)System.Activator.CreateInstance(concrete, new FormKey(mod.ModKey, next), Fallout4Release.Fallout4)!;
         rec.EditorID = edid;
         group.AddUntyped(rec);
-        mod.ModHeader.Stats.NextFormID = next + 1;
+        mod.ModHeader.Stats.NextFormID = Math.Max(next + 1, 0x800);
         return rec;
     }
 
@@ -530,7 +593,7 @@ internal static class Program
                 errors.Add(new JsonObject { ["code"] = "LIGHT-RANGE", ["message"] = $"{r.FormKey} ({r.EditorID}) is outside {floor:X3}-FFF" });
             foreach (var l in r.EnumerateFormLinks())
             {
-                if (l.IsNull) continue;
+                if (l.IsNull || IsEngineRecord(l.FormKey)) continue;
                 if (!cache.TryResolveIdentifier(l.FormKey, out _))
                 {
                     dangling++;

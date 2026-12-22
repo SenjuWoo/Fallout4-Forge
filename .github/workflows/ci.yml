@@ -19,7 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ['3.10', '3.13', '3.14', '3.15']
+        # Oldest and newest supported; the jobs below run on 3.13.
+        python: ['3.10', '3.15']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -83,11 +84,11 @@ jobs:
         run: python -m pip install -e .
       - name: Build the worker
         run: f4forge worker build
-      - name: Worker round trip
-        run: python -m unittest -v tests.test_f4forge.WorkerTests tests.test_f4forge.PatchWorkerTests tests.test_records
+      - name: Offline suite with the worker
+        run: python tests/run_tests.py
 
   papyrus:
-    # Caprica from tools.lock.json, compiling against the hand-written stubs.
+    # Caprica and texconv from tools.lock.json: compile against the hand-written stubs, convert real images.
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -97,14 +98,14 @@ jobs:
           python-version: '3.13'
       - name: Install
         run: python -m pip install -e .
-      - name: Sync Caprica
+      - name: Sync Caprica and DirectXTex
         shell: pwsh
         run: |
           f4forge config --set "tools_root=$env:RUNNER_TEMP\f4tools"
-          f4forge tools sync --only caprica --approve
+          f4forge tools sync --only caprica --only directxtex --approve
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Compile against the stubs
-        run: python -m unittest -v tests.test_f4forge.PapyrusTests
+      - name: Compile scripts and convert textures
+        run: python -m unittest -v tests.test_f4forge.PapyrusTests tests.test_f4forge.AssetTests
 
   native:
     # The pinned commonlibf4-template with the pinned CommonLibF4, built with xmake + MSVC.

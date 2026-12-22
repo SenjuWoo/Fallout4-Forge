@@ -86,7 +86,7 @@ Settled during planning (PLAN.md, D1-D15). Not reopened by the build.
   2026-11-10 and Mutagen.Bethesda.Fallout4 0.54.4 ships a net10.0 build. The lock file was regenerated
   (`dotnet restore --force-evaluate`, 42 -> 31 packages, no version moved) and builds restore in locked mode.
 - B23 (0.3.0 U24, U32) `f4forge verify` is the gate; `--quick` is the per-edit loop. PLAN.md holds only the open
-  work order; finished orders are in docs/PLAN-ARCHIVE.md so the mandated read stays small.
+  work order; finished orders are in git history so the mandated read stays small.
 - B24 (0.3.0 U01-U06) Writers share `guards.py`: the protected roots are the game folder, Data and mod-manager
   staging; in-place writes go through `copy_replace` (temp file + rename) so a hardlink into staging is replaced,
   never written through. Deploy receipts are keyed by the resolved target path.

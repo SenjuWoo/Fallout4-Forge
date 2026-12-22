@@ -92,9 +92,24 @@ def build(yaml_dir: Path | None = None, out: Path | None = None, project: str | 
                          file=bad, next="f4forge plugin build")
     from .plugin import inspect
     info = inspect(out, edids=True, limit=20)
+    _set_next_object_id(out, info)
     return {"ok": True, "yaml": str(yaml_dir), "plugin": str(out), "records": info["records_walked"],
             "edids": info.get("edids"), "light": info["light"], "masters": info["masters"], "package": f"{pkg} {ver}",
             "seconds": round(time.time() - t, 1)}
+
+
+def _set_next_object_id(plugin: Path, info: dict) -> None:
+    """Spriggit's YAML holds no next object ID and the rebuilt header says 0; write the first free one."""
+    highest = int(info["formids"]["new_max"] or "0", 16)
+    want = max(0x800, highest + 1)
+    if (info["next_object_id"] or 0) >= want:
+        return
+    with open(plugin, "r+b") as f:
+        head = f.read(42)
+        if head[24:28] != b"HEDR":
+            return
+        f.seek(38)
+        f.write(want.to_bytes(4, "little"))
 
 
 def record_index(plugin_path: Path) -> dict:

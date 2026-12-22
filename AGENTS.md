@@ -5,8 +5,7 @@ For agents working on this repository (the forge itself). Agents *using* the for
 
 ## Sources of truth
 
-- `STATE.md` current truth and next action; `PLAN.md` open rows only (history: `docs/PLAN-ARCHIVE.md`, CHANGELOG,
-  git); `QUALITY.md` the last assessment; `DECISIONS.md` settled decisions, do not reopen them.
+- `STATE.md` current truth and next action; `PLAN.md` open rows only (history: CHANGELOG and git); `QUALITY.md` the last assessment; `DECISIONS.md` settled decisions, do not reopen them.
 - `src/f4forge/__init__.py` owns the version; CHANGELOG.md, STATE.md, the skill and `uabs-companion.json` mirror it
   (`f4forge verify --quick` checks them).
 - `src/f4forge/knowledge/facts.json`: every game or format fact with tier, source and the command that re-reads it.

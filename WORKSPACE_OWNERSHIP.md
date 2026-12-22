@@ -1,7 +1,7 @@
 # Workspace ownership
 
 - Project root: `.` (this file's directory; one owner shared by every agent).
-- Active source: `src/f4forge/` (package, knowledge data, templates), `workers/`, `skills/`, `tests/`. PLAN.md is the open work order, STATE.md the progress record, docs/PLAN-ARCHIVE.md the finished work orders (0.1.0-0.2.0).
+- Active source: `src/f4forge/` (package, knowledge data, templates), `workers/`, `skills/`, `tests/`. PLAN.md is the open work order, STATE.md the progress record.
 - Versioning: Git on `main`, tags `vX.Y.Z`; the version lives in `src/f4forge/__init__.py`.
 - Repository: public GitHub repository `Fallout4-Forge` (MIT), requested by the owner (https://github.com/SenjuWoo/Fallout4-Forge).
 - Publication intent: public once the local release gate passes; releases are cut from a tag after CI passes on that commit.

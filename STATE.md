@@ -1,33 +1,25 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.4.1 (released). Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT).
-- Latest release: v0.4.1 at ea879b3. Every release and its assets: `gh release list`, CHANGELOG.md.
+- Version: 0.5.0 (committed locally, not pushed, tagged or released). Public repository
+  https://github.com/SenjuWoo/Fallout4-Forge (MIT); the latest release is v0.4.1 at ea879b3.
 - Open work: PLAN.md. Release path: docs/RELEASE.md. Agent contract: AGENTS.md.
-- After v0.4.1 on main (maintainer docs and a test constant, no release): AGENTS.md gained the learning-loop rule (2026-12-18): lessons are judged on their merits, and what is learned about another owner's work goes to that owner through the bundle's `lesson.py drop`; the stale `FIELD-REPORTS.md`
-  ignore rule is gone.
-- 2026-12-18: doctor showed the Codex skill copy absent (that provider's skills folder had been emptied); `Install.ps1`
-  re-run (243 tests OK), `f4forge doctor` exit 0, every section ok, all six installed skill copies `match`. The installer
-  refused to run from an agent shell the desktop app started (AppData redirect probe), as designed; it was run from a
-  process started outside the app container.
+- This checkout is the live install (DECISIONS D2): a change here is live at once; the installed skill copies and the
+  records worker follow with `Install.ps1`.
 
-## Last known good
+## Last known good (0.5.0, 2026-12-22)
 
-- v0.4.1 at ea879b3: `f4forge verify` exit 0, failures empty (one degraded check before the install: installed skill
-  copies one version behind). CI (all 13 jobs, native build on CommonLibF4 5bf0ee91 and the worker on Mutagen
-  0.55.0) and CodeQL green on that commit; Dependabot, code-scanning and secret-scanning 0 open. The release
-  workflow published the zip, `.sha256`, manifest and receipt; the downloaded zip matches its `.sha256`,
-  `gh attestation verify` passes and a local `scripts/release.py --ref v0.4.1` build is byte-identical.
-- Installed from that tree: `START-HERE.bat` (Windows PowerShell 5.1 runs `Install.ps1`) exit 0 with 243 tests OK;
-  `f4forge --version` 0.4.1 on PATH; `f4forge doctor` exit 0, every section ok, every installed skill copy `match`.
-  Records worker rebuilt from this source; `f4forge index` rebuilt (538 plugins, 467,202 records).
-- Upstream watch: no pending or unknown row; F4SE source held on tag v0.7.9 (reason in `upstreams.json`).
+- `f4forge verify` on the 0.5.0 tree: see QUALITY.md for the result and what it listed as skipped or degraded.
+- Proven by running: one project with nine kinds from `new` to a validated zip; `tex convert` keeps the pixel values of
+  tagged PNGs; the records worker built from this source, `records validate` with engine-created records; `logs` on a
+  real F4SE log folder.
+- Texture facts come from a census of every texture archive in one modded Data folder (112,311 textures).
 - Installed truth read by `f4forge game`: runtime 1.11.240.0, F4SE 0.7.9 matching, Creation Kit 1.11.246.0.
 - Load and gameplay tiers: NOT RUN (the forge never claims them).
 
 ## Next action
 
-P02 in PLAN.md (a watched FO4Edit `-script:` run, owner) or P03 (source the hardcoded FormID range). A session
-starts with this file and `f4forge verify --quick` (`failures` must be empty).
+Release 0.5.0 by docs/RELEASE.md (push, CI, tag, install). Then P02 in PLAN.md (a watched FO4Edit `-script:` run,
+owner). A session starts with this file and `f4forge verify --quick` (`failures` must be empty).
 
 ## Commands
 
@@ -61,4 +53,4 @@ starts with this file and `f4forge verify --quick` (`failures` must be empty).
 
 - `src/f4forge/` CLI and modules (AGENTS.md has the table); `workers/F4Forge.Records/` the .NET records worker;
   `tests/` the offline suite (synthetic fixtures); `scripts/release.py` the release builder; `forge_mcp.py` the
-  MCP bridge; `docs/PLAN-ARCHIVE.md` finished work orders.
+  MCP bridge.

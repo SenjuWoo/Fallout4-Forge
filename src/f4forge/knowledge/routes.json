@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "principle": "Prefer the smallest surface that does the job: an INI or framework config before a plugin record, a plugin record before a script, a script before a native F4SE plugin. Never edit Fallout4.esm, DLC masters or the game folder directly.",
+  "principle": "Pick the surface the feature needs and combine them freely: RobCo, Base Object Swapper and INI rules change many records without plugin conflicts, plugin records hold new content, Papyrus adds state and events, a native F4SE plugin reaches what Papyrus cannot. Never edit Fallout4.esm, DLC masters or the game folder directly.",
   "always": [
     "f4forge doctor first; it names the tier (Creation Kit or not) and what is missing",
     "f4forge knowledge <topic> for the rules before writing anything",
@@ -59,7 +59,20 @@
         "misc item",
         "global variable",
         "keyword",
-        "new item"
+        "new item",
+        "perk",
+        "spell",
+        "magic effect",
+        "enchantment",
+        "actor value",
+        "damage",
+        "recipe",
+        "npc",
+        "race",
+        "faction",
+        "holotape",
+        "chem",
+        "legendary effect"
       ],
       "commands": [
         "f4forge new <Name> --kind plugin",
@@ -110,7 +123,11 @@
         "vendor list",
         "spawn list",
         "lvli",
-        "lvln"
+        "lvln",
+        "loot",
+        "spawn",
+        "vendor",
+        "drop rate"
       ],
       "commands": [
         "f4forge records find --type LVLI --edid <List>",
@@ -147,7 +164,10 @@
         "quest script",
         "event",
         "scriptname",
-        "extends"
+        "extends",
+        "at night",
+        "when the player",
+        "every time"
       ],
       "commands": [
         "f4forge papyrus sources build",
@@ -191,7 +211,9 @@
         "scene",
         "companion",
         "player dialogue",
-        "npc dialogue"
+        "npc dialogue",
+        "follower",
+        "mission"
       ],
       "commands": [
         "f4forge new <Name> --kind plugin --kind papyrus",
@@ -233,7 +255,8 @@
         "options menu",
         "hotkey",
         "keybind",
-        "keybinds"
+        "keybinds",
+        "menu"
       ],
       "commands": [
         "f4forge new <Name> --kind mcm",
@@ -359,7 +382,12 @@
         "diffuse",
         "normal map",
         "specular",
-        "texconv"
+        "texconv",
+        "reskin",
+        "recolor",
+        "recolour",
+        "skin texture",
+        "tattoo"
       ],
       "commands": [
         "f4forge tex inspect <file.dds>",
@@ -377,9 +405,8 @@
         }
       ],
       "avoid": [
-        "non-power-of-two sizes",
-        "textures without mips",
-        "BC7 where the vanilla role uses another format without a reason"
+        "non-power-of-two sizes for world textures",
+        "textures without mips"
       ]
     },
     {
@@ -417,7 +444,9 @@
         "model",
         "blender",
         "3d",
-        "static mesh"
+        "static mesh",
+        "3d model",
+        "statue"
       ],
       "commands": [
         "f4forge nif info <file.nif>",
@@ -460,7 +489,10 @@
         "slider",
         "slider set",
         "outfit conversion",
-        "conversion"
+        "conversion",
+        "body mod",
+        "nude body",
+        "fusion girl"
       ],
       "commands": [
         "f4forge new <Name> --kind bodyslide",
@@ -590,7 +622,15 @@
         "receiver",
         "gun",
         "ammo",
-        "barrel"
+        "barrel",
+        "pistol",
+        "rifle",
+        "shotgun",
+        "minigun",
+        "sword",
+        "melee",
+        "grenade",
+        "laser"
       ],
       "commands": [
         "f4forge records find --type WEAP --edid <EditorID>",
@@ -623,7 +663,15 @@
         "armor slot",
         "arma",
         "armo",
-        "armor piece"
+        "armor piece",
+        "clothes",
+        "dress",
+        "costume",
+        "bikini",
+        "lingerie",
+        "underwear",
+        "helmet",
+        "power armor"
       ],
       "commands": [
         "f4forge records new --type ARMO --edid <EditorID>",
@@ -696,7 +744,9 @@
         "flash",
         "pipboy ui",
         "menu ui",
-        "ui"
+        "ui",
+        "pip-boy",
+        "pipboy"
       ],
       "commands": [
         "f4forge knowledge interface"
@@ -721,7 +771,10 @@
         "behaviour",
         "havok",
         "pose",
-        "aaf"
+        "aaf",
+        "sex",
+        "dance",
+        "idle"
       ],
       "commands": [
         "f4forge knowledge animation"
@@ -775,7 +828,12 @@
         "infinite loading",
         "won't start",
         "doesn't start",
-        "f4se log"
+        "f4se log",
+        "crashing",
+        "crashed",
+        "black screen",
+        "stutter",
+        "won't load"
       ],
       "commands": [
         "f4forge logs",

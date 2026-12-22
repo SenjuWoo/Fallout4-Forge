@@ -13,7 +13,7 @@
     "generic": {"suffixes": [], "format": "BC3_UNORM", "mips": true},
     "ui": {"suffixes": [], "format": "B8G8R8A8_UNORM", "mips": false}
   },
-  "max_dimension": 4096,
-  "warn_dimension": 2048,
+  "max_dimension": 16384,
+  "also_good": ["BC7_UNORM"],
   "single_mip_allowed": ["tintmask", "interface"]
 }

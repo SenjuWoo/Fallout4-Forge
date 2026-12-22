@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.0 - 2026-12-22
+
+Correct texture colours, no resolution cap, a planner that covers the whole request.
+
+- Fixed: `tex convert` darkened every PNG that carries an sRGB or gamma tag (Photoshop, GIMP and many other tools write
+  one): a mid grey of 128 came out as 55, and normal maps were bent the same way. Pixel values now arrive unchanged.
+  Convert such textures again.
+- Changed: textures up to 16384 px pass (the Direct3D 11 limit); 4096 used to be an error and anything above 2048 a
+  warning. `tex inspect` prints the video memory a texture takes (`vram_mb`) instead.
+- Changed: BC7 is accepted in every texture role without a warning. A block-compressed texture whose sides do not divide
+  by 4 is an error; a size that is not a power of two is a warning.
+- Changed: `plan` returns every route a request needs, for example outfit, textures and the Nexus zip, with packaging last.
+  It knows far more everyday words (follower, perk, crashing, bikini, pistol, recolor, menu). When nothing matches it
+  lists all routes so the next call can name one.
+- Fixed: `logs` told you to remove support DLLs such as `msdia140.dll` from the F4SE plugin folder, which breaks the crash
+  logger that needs it; they are now listed as `libraries_not_plugins`. Lines that only count zero failures or print a
+  setting no longer show up as problems, and repeated messages are counted instead of repeated.
+- Fixed: `records new` failed in a new project when `f4forge build` had run before the first record was added. New records
+  now start at 800 and use the range below only when a light plugin is full; a rebuilt plugin carries a correct next
+  object ID for the Creation Kit.
+- Fixed: `Install.ps1` can update an existing install from a desktop AI app's own shell when the forge home is reachable
+  from there. It used to stop even though its writes would have landed in the right place; a first install still stops.
+- Fixed: `records validate` reported links to the player and to other records the engine creates itself, such as
+  hardcoded actor values, as missing. Run `f4forge worker build` once after updating (`Install.ps1` does it).
+
 ## 0.4.1 - 2026-12-17
 
 Pin updates: CommonLibF4, DirectXTex, Mutagen and xmake move to their current upstream versions, each rebuilt and

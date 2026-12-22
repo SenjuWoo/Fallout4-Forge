@@ -117,8 +117,8 @@ gameplay are never claimed by the forge; they stay `NOT RUN` until you test them
 ## Tested
 
 `python tests/run_tests.py` runs the offline suite on synthetic fixtures (never a game file). CI runs it on
-Windows and Linux for Python 3.10, 3.13, 3.14 and 3.15, scaffolds every project kind and packages it, builds the records
-worker, compiles Papyrus with Caprica against stubs, builds the CommonLibF4 template, and installs twice (first under
+Windows and Linux for the oldest and newest supported Python (3.10 and 3.15), scaffolds every project kind and packages it, builds the records
+worker and runs its tests, compiles Papyrus with Caprica against stubs, converts textures with texconv, builds the CommonLibF4 template, and installs twice (first under
 Windows PowerShell 5.1 as `START-HERE.bat` runs it, then from PowerShell 7; the second run must converge) and uninstalls.
 Releases are `git archive` of a commit whose CI is green, built twice to prove identical bytes, with a SHA-256 file, a manifest of every file, a build receipt and a signed build provenance attestation (`gh attestation verify <zip> --repo SenjuWoo/Fallout4-Forge`); the steps are in `docs/RELEASE.md`. `f4forge verify` is the one gate: every check, ending in a `failures` list.
 

@@ -110,9 +110,13 @@ def _kw_regex(kw: str) -> re.Pattern:
 
 def score_routes(request: str) -> list[tuple[int, dict, list[str]]]:
     text = " ".join(request.lower().split())
+    routes = load("routes.json")["routes"]
+    found = [(r["id"], kw, m.span()) for r in routes for kw in r["keywords"] for m in _kw_regex(kw).finditer(text)]
     scored = []
-    for r in load("routes.json")["routes"]:
-        hits = [kw for kw in r["keywords"] if _kw_regex(kw).search(text)]
+    for r in routes:
+        # A word inside a longer phrase another route owns is not a hit: "F4SE plugin", "without a plugin".
+        hits = list(dict.fromkeys(kw for own, kw, (a, b) in found if own == r["id"] and not any(
+            other != own and x <= a and b <= y and y - x > b - a for other, _, (x, y) in found)))
         score = sum(2 if " " in kw else 1 for kw in hits)
         if score:
             scored.append((score, r, hits))
@@ -120,15 +124,19 @@ def score_routes(request: str) -> list[tuple[int, dict, list[str]]]:
     return scored
 
 
+MAX_ROUTES = 6
+
+
 def plan(request: str, available_commands: set[str] | None = None, ck_tier: str | None = None) -> dict:
     data = load("routes.json")
     scored = score_routes(request)
     if not scored:
         return {"request": request, "matched": False, "routes": [], "principle": data["principle"],
-                "always": data["always"], "hint": "no route matched; f4forge knowledge lists topics, "
-                                                  "f4forge capabilities lists commands"}
-    top = scored[0][0]
-    chosen = [x for x in scored if x[0] >= max(2, top // 2)] or scored[:1]
+                "always": data["always"], "hint": "no route matched; plan again with the words of the routes that fit",
+                "all_routes": {r["id"]: r["title"] for r in data["routes"]}}
+    # A request can need several routes (an outfit, its textures, the Nexus zip), so every match counts; packaging
+    # is the last step whatever its score.
+    chosen = sorted(scored[:MAX_ROUTES], key=lambda x: x[1]["id"] == "package-publish")
     commands, topics_, tools, avoid, gaps = [], [], [], [], []
     for _, r, _ in chosen:
         for c in r["commands"]:

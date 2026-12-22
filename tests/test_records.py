@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import sys
 import time
 import unittest
@@ -12,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from test_f4forge import Base, WorkerTests, _worker_ready, make_plugin, run_cli, write  # noqa: E402
+from test_f4forge import Base, WorkerTests, _worker_ready, make_full_plugin, make_group, make_plugin, make_record, run_cli, write  # noqa: E402
 
 from f4forge import plugin  # noqa: E402
 
@@ -335,6 +336,26 @@ class RecordsWorkerTests(WorkerTests):
         self.assertTrue(any(e["code"] == "WRONG-TYPE" and fk["ItemB"] in e["message"] for e in v["errors"]), v)
 
     @unittest.skipUnless(_worker_ready(), NEEDS_WORKER)
+    def test_validate_knows_the_records_the_engine_creates(self):
+        # The player reference and hardcoded actor values are in no plugin; only 0002BB is really missing.
+        make_full_plugin(self.tmp / "Fallout4.esm", masters=(), records=[make_group(b"KYWD", [make_record(b"KYWD", 0x800, [(b"EDID", b"StandIn\0")])])])
+        links = [(b"LNAM", struct.pack("<I", fid)) for fid in (0x14, 0x2BC, 0x2BB)]
+        make_full_plugin(self.tmp / "Links.esp", records=[make_group(b"FLST", [make_record(b"FLST", 0x01000800, [(b"EDID", b"Links\0"), *links])])])
+        v = self.call("validate", load_order=["Fallout4.esm"], target=str(self.tmp / "Links.esp"))
+        self.assertEqual([e["message"].split()[-1] for e in v["errors"]], ["0002BB:Fallout4.esm"], v)
+
+    @unittest.skipUnless(_worker_ready(), NEEDS_WORKER)
+    def test_first_record_of_a_plugin_rebuilt_from_yaml(self):
+        # `f4forge build` before the first record: the header lists a master nothing uses and no next object ID.
+        from f4forge import records
+        target = make_full_plugin(self.tmp / "Fresh.esp", flags=0x200, records=[])
+        data = bytearray(target.read_bytes())
+        data[38:42] = b"\0\0\0\0"
+        target.write_bytes(data)
+        r = records.call({"verb": "new", "target": str(target), "type": "MISC", "edid": "First", "floor": 1})
+        self.assertEqual(r["object_id"], "000800", r)
+
+    @unittest.skipUnless(_worker_ready(), NEEDS_WORKER)
     def test_duplicate_load_order_entry_is_refused(self):
         from f4forge.util import ForgeError
         self.base()
@@ -387,9 +408,15 @@ class RecordsCliWorkerTests(WorkerTests):
         from f4forge import records
         target = self.tmp / "out" / "T.esp"
         # A light HEDR 1.0 target with a master may use object IDs from 001 (xEdit's hardcoded range rule).
+        # They come last, once 800-FFF is full.
         r = records.call({"verb": "override", "data_folder": str(self.game / "Data"), "load_order": ["A.esm"],
                           "formkey": "000800:A.esm", "target": str(target), "light": True})
         self.assertTrue(r["ok"], r)
+        r = records.call({"verb": "new", "target": str(target), "type": "MISC", "edid": "FirstId", "floor": 1})
+        self.assertEqual(r["object_id"], "000800", r)
+        full = [make_record(b"MISC", 0x01000000 | i, [(b"EDID", b"Fill%03X\0" % i)]) for i in range(0x800, 0x1000)]
+        make_full_plugin(target, masters=("A.esm",), flags=0x200,
+                         records=[make_group(b"MISC", [make_record(b"MISC", 0x800, [(b"EDID", b"ItemA\0")]), *full])])
         r = records.call({"verb": "new", "target": str(target), "type": "MISC", "edid": "LowId", "floor": 1})
         self.assertEqual(r["object_id"], "000001", r)
         self.assertEqual(plugin.read_header(target)["masters"], ["A.esm"])

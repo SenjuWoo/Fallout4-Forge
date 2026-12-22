@@ -624,7 +624,6 @@ ROUTE_FIXTURES = [
 class RoutingTests(Base):
     def test_every_route_has_a_fixture(self):
         ids = {r["id"] for r in knowledge.load("routes.json")["routes"]}
-        self.assertEqual(len(ids), 26)
         self.assertEqual(ids, {e for _, e in ROUTE_FIXTURES})
 
     def test_fixtures_map_to_expected_route(self):
@@ -632,6 +631,17 @@ class RoutingTests(Base):
             r = knowledge.plan(request)
             self.assertTrue(r["matched"], request)
             self.assertEqual(r["routes"][0]["id"], expected, f"{request!r} -> {[x['id'] for x in r['routes']]}")
+
+    def test_a_request_with_several_parts_gets_every_route(self):
+        for request, expected in (
+                ("make a follower with a custom outfit and voice lines", {"quest-dialogue", "armor", "audio-voice"}),
+                ("replace the 10mm pistol texture and package it for nexus", {"texture", "weapon-omod", "package-publish"}),
+                ("give all raiders a keyword without a plugin", {"robco-patch", "plugin-record"}),
+                ("make an F4SE plugin that hooks reload", {"f4se-native"})):
+            routes = [r["id"] for r in knowledge.plan(request)["routes"]]
+            self.assertEqual(set(routes), expected, request)
+            if "package-publish" in routes:
+                self.assertEqual(routes[-1], "package-publish", "packaging is the last step")
 
     def test_plan_output_shape(self):
         code, r = run_cli("plan", "write", "a", "papyrus", "script")
@@ -1049,6 +1059,7 @@ class WorkerTests(Base):
         records.call({"verb": "new", "target": str(target), "type": "MISC", "edid": "SprigItem", "floor": 0x800})
         rt = spriggit.roundtrip(target, self.tmp / "rt")
         self.assertTrue(rt["record_equal"], rt)
+        self.assertEqual(plugin.read_header(self.tmp / "rt" / "rebuilt" / "Sprig.esp")["next_object_id"], 0x801)
 
 
 # --- M4: Papyrus ------------------------------------------------------------------------------------
@@ -1239,6 +1250,27 @@ class AssetTests(Base):
         odd = textures.inspect(write(self.tmp / "Gun_s.dds", make_dds(256, 256, 3, 71)))
         self.assertEqual(sorted(w["code"] for w in odd["warnings"]), ["TEX-FORMAT", "TEX-MIPS"])
 
+    def test_inspect_accepts_bc7_and_large_textures_up_to_the_engine_limit(self):
+        from f4forge import textures
+        self.assertEqual(textures.inspect(write(self.tmp / "Face_d.dds", make_dds(8192, 8, 14, 98)))["warnings"], [])
+        broken = textures.inspect(write(self.tmp / "Odd_d.dds", make_dds(30, 32, 6, 71)))
+        self.assertEqual([e["code"] for e in broken["errors"]], ["TEX-BLOCK-SIZE"])
+
+    @unittest.skipUnless(_tool_ready("directxtex"), "texconv not installed")
+    def test_a_png_with_a_colour_tag_keeps_its_pixel_values(self):
+        from zlib import crc32
+        os.environ.update(REAL_PATHS)
+        from f4forge import dds, textures
+        plain = make_png(16, 16)
+        tag = b"sRGB\0"
+        tagged = plain[:33] + struct.pack(">I", 1) + tag + struct.pack(">I", crc32(tag)) + plain[33:]
+        pixels = []
+        for name, data in (("Plain_n", plain), ("Tagged_n", tagged)):
+            r = textures.convert(write(self.tmp / f"{name}.png", data), self.tmp / "out", fmt="B8G8R8A8_UNORM")
+            made = Path(r["output"]).read_bytes()
+            pixels.append(made[dds.header_size(made):])
+        self.assertEqual(pixels[0], pixels[1])
+
     @unittest.skipUnless(_tool_ready("directxtex"), "texconv not installed")
     def test_png_converts_to_each_preset(self):
         os.environ.update(REAL_PATHS)
@@ -1386,12 +1418,25 @@ class NativeLogsCkTests(Base):
         r = logs.f4se_log(log)
         self.assertEqual(r["loaded"], 1)
         self.assertEqual([f["explained"][0]["id"] for f in r["failed"]], ["F4SE-NO-VERSION-DATA", "F4SE-ADDRLIB-UPDATE"])
+        # A DLL without any F4SE export is another mod's library, not a broken plugin to remove.
+        write(self.tmp / "Plugins" / "B.dll", make_pe("14.0.0.0"))
+        r = logs.f4se_log(log, self.tmp / "Plugins")
+        self.assertEqual((r["libraries_not_plugins"], [f["dll"] for f in r["failed"]]), (["B.dll"], ["C.dll"]))
         code, out = run_cli("explain", "Cannot call GetValue() on a None object, aborting function call")
         self.assertEqual(out["matches"][0]["id"], "PAPYRUS-NONE")
         crash = write(self.tmp / "crash-2026.log", 'Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF6 Fallout4.exe+1234\n'
                       "PROBABLE CALL STACK:\n\t[ 0] 0x7FF6 Fallout4.exe+1234\n\t[ 1] 0x7FF8 BadPlugin.dll+99\n")
         c = logs.crash_summary(crash)
         self.assertEqual((c["exception"], c["stack_modules"]), ("EXCEPTION_ACCESS_VIOLATION", ["Fallout4.exe", "BadPlugin.dll"]))
+
+    def test_problem_lines_skip_counters_settings_and_repeats(self):
+        from f4forge import logs
+        real = "[I] TrueSleep: build checks failed, the plugin stays inactive"
+        self.assertEqual(logs.problem_lines([
+            "[I] Summary: 125 installed, 0 failed query, 0 failed install", "Config: warn=800ms crit=2000ms",
+            "[info] errors=0 mismatches=0", '[I] Module "Warn To Leave Crash": enabled', real,
+            "[warning] Form not found: a.esl|1", "[warning] Form not found: a.esl|2"]),
+            [real, "[warning] Form not found: a.esl|1  (and 1 more like it)"])
 
     def test_ck_dry_run_argv(self):
         from f4forge import ck
@@ -1518,7 +1563,6 @@ class ProjectTests(Base):
 
 class TopicTests(unittest.TestCase):
     def test_topics_exist_cite_verified_facts_and_stay_small(self):
-        self.assertEqual(len(knowledge.load("routes.json")["topics"]), 28)
         self.assertEqual(knowledge.topic_problems(), [])
 
     def test_topic_rules_catch_planted_defects(self):
