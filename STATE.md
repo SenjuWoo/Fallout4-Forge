@@ -8,11 +8,13 @@
 
 ## Last known good (0.5.0, 2026-12-22)
 
-- `f4forge verify` on the 0.5.0 tree: see QUALITY.md for the result and what it listed as skipped or degraded.
+- `f4forge verify` on 067854a: no failures, 249 tests (1 skipped: bundle row, passes with UABS_BUNDLE_ROOT), 65 s.
+  Doctor is degraded until `Install.ps1` refreshes the installed skill copies.
 - Proven by running: one project with nine kinds from `new` to a validated zip; `tex convert` keeps the pixel values of
   tagged PNGs; the records worker built from this source, `records validate` with engine-created records; `logs` on a
   real F4SE log folder.
-- Texture facts come from a census of every texture archive in one modded Data folder (112,311 textures).
+- Texture facts come from a census of the texture archives in one modded Data folder (62,172 textures in 103 mod
+  archives, plus the vanilla ones).
 - Installed truth read by `f4forge game`: runtime 1.11.240.0, F4SE 0.7.9 matching, Creation Kit 1.11.246.0.
 - Load and gameplay tiers: NOT RUN (the forge never claims them).
 
@@ -24,7 +26,7 @@ owner). A session starts with this file and `f4forge verify --quick` (`failures`
 ## Commands
 
 - Install or update: `START-HERE.bat` (or `Install.ps1`) from an ordinary terminal, not a packaged app's shell.
-- Loop: `f4forge verify --quick`. Gate: `f4forge verify` (2 to 4 minutes on this PC, longer under disk load;
+- Loop: `f4forge verify --quick`. Gate: `f4forge verify` (about 1 minute on this PC, longer under disk load;
   installed checks are skipped by name without the game). Suite alone: `python tests/run_tests.py`.
 - Worker: `f4forge worker build` (.NET 10 SDK, locked restore). Index: `f4forge index` after the load order changes.
 - Log: `<HOME>\logs\f4forge.log` (forge home, see LOCAL.md): each call's exit code, seconds and error; rolls to
