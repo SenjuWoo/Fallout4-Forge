@@ -6,10 +6,11 @@
 - This checkout is the live install (DECISIONS D2): a change here is live at once; the installed skill copies and the
   records worker follow with `Install.ps1`.
 
-## Last known good (0.5.0, 2026-12-22)
+## Last known good (0.5.1, 2026-12-23)
 
-- `f4forge verify` on 067854a: no failures, 249 tests (1 skipped: bundle row, passes with UABS_BUNDLE_ROOT), 65 s.
-  Doctor is degraded until `Install.ps1` refreshes the installed skill copies.
+- 49e87b7: `f4forge verify --quick` without failures and the installer, doctor and skill test classes passed locally; the
+  full suite runs in CI on the release commit.
+- 0.5.0 full gate (067854a, 2026-12-22): `f4forge verify` without failures.
 - Proven by running: one project with nine kinds from `new` to a validated zip; `tex convert` keeps the pixel values of
   tagged PNGs; the records worker built from this source, `records validate` with engine-created records; `logs` on a
   real F4SE log folder.
@@ -20,8 +21,7 @@
 
 ## Next action
 
-Release 0.5.0 by docs/RELEASE.md (push, CI, tag, install). Then P02 in PLAN.md (a watched FO4Edit `-script:` run,
-owner). A session starts with this file and `f4forge verify --quick` (`failures` must be empty).
+P02 in PLAN.md (a watched FO4Edit `-script:` run, owner). A session starts with this file and `f4forge verify --quick` (`failures` must be empty).
 
 ## Commands
 
