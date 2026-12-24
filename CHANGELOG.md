@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.1 - 2026-12-23
+
+Codex lists the skill once.
+
+- Fixed: `Install.ps1` copied the skill into both `.codex/skills` and `.agents/skills`. Codex reads both folders and
+  listed it twice. With `.agents/skills` present the installer now uses that one and moves the copy an earlier install
+  left in `.codex/skills` to the skill backup. Without it, `.codex/skills` still gets the copy.
+- Fixed: `doctor` follows the same rule. It no longer reports `degraded` when the second copy is gone, and it names a
+  leftover one as `duplicate` with the fix.
+- Fixed: updating a skill folder that is a link removes the link only, never the files it points to.
+- The skill names a check for exported meshes: `eyeproof model` looks at a model from every side (optional, part of the
+  starter bundle).
+
 ## 0.5.0 - 2026-12-22
 
 Correct texture colours, no resolution cap, a planner that covers the whole request.

@@ -29,8 +29,35 @@ $skillHomes = @(
   (Join-Path $env:USERPROFILE '.kimi-code\skills'),
   (Join-Path $env:USERPROFILE '.kimi\skills')
 ) | Where-Object { Test-Path $_ }
+# Codex reads ~/.agents/skills as well as its older ~/.codex/skills and lists a skill found in both twice. With the
+# shared folder there, the older one gets no copy, and a copy an earlier install left in it goes to the skill backup.
+$codexDuplicate = $null
+if (Test-Path (Join-Path $env:USERPROFILE '.agents\skills')) {
+  $codexSkills = Join-Path $env:USERPROFILE '.codex\skills'
+  $skillHomes = @($skillHomes | Where-Object { $_ -ne $codexSkills })
+  $copy = Join-Path $codexSkills 'fallout4-forge'
+  $copyMd = Join-Path $copy 'SKILL.md'
+  if ((Test-Path $copyMd) -and ((Get-Content $copyMd -Raw) -match '(?m)^name:\s*fallout4-forge\s*$')) { $codexDuplicate = $copy }
+}
 
 function Step($text) { Write-Host "== $text" }
+
+# Exactly one previous copy per provider: skill-backup\<provider>\fallout4-forge. Older stamped copies
+# (<provider>-yyyyMMdd-HHmmss, matched exactly so .kimi never takes .kimi-code's) are pruned.
+function Move-SkillToBackup([string]$Skill, [string]$BackupRoot) {
+  $provider = Split-Path (Split-Path (Split-Path $Skill -Parent) -Parent) -Leaf
+  $backup = Join-Path $BackupRoot $provider
+  if (Test-Path $BackupRoot) {
+    $stamped = '^' + [regex]::Escape($provider) + '-\d{8}-\d{6}$'
+    Get-ChildItem -Path $BackupRoot -Directory | Where-Object { $_.Name -match $stamped } | Remove-Item -Recurse -Force
+  }
+  if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
+  New-Item -ItemType Directory -Force -Path $backup | Out-Null
+  Copy-Item -Recurse -Force $Skill $backup
+  # A linked skill folder: only the link goes, never what it points to.
+  if ((Get-Item -LiteralPath $Skill -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { [IO.Directory]::Delete($Skill) }
+  else { Remove-Item -Recurse -Force $Skill }
+}
 
 # The user PATH is edited in the registry as stored: %VAR% entries stay unexpanded and the value keeps its kind
 # (REG_EXPAND_SZ stays REG_EXPAND_SZ). It is written only when an entry is really added or removed ($true then).
@@ -98,7 +125,10 @@ if ($DryRun) {
   if (-not $SkipTools) { Write-Host '  tools:     f4forge tools sync --approve' }
   Write-Host '  worker:    f4forge worker build (when a .NET SDK is present)'
   if ($NoAgentIntegration) { Write-Host '  skill:     skipped (-NoAgentIntegration)' }
-  else { foreach ($t in $skillHomes) { Write-Host "  skill:     $t\fallout4-forge (a previous copy is backed up)" } }
+  else {
+    if ($codexDuplicate) { Write-Host "  skill:     $codexDuplicate moves to the skill backup (Codex reads .agents\skills)" }
+    foreach ($t in $skillHomes) { Write-Host "  skill:     $t\fallout4-forge (a previous copy is backed up)" }
+  }
   return
 }
 
@@ -179,23 +209,15 @@ if (Get-Command dotnet -ErrorAction SilentlyContinue) {
 
 if (-not $NoAgentIntegration) {
   Step 'agent skill'
+  $backupRoot = Join-Path $forgeHome 'skill-backup'
+  # Before the copies: where .codex\skills links to .agents\skills this is the same folder, and the loop fills it again.
+  if ($codexDuplicate) {
+    Move-SkillToBackup $codexDuplicate $backupRoot
+    Write-Host "skill: $codexDuplicate moved to the skill backup (Codex reads .agents\skills)"
+  }
   foreach ($t in $skillHomes) {
     $dest = Join-Path $t 'fallout4-forge'
-    if (Test-Path $dest) {
-      # Exactly one previous copy per provider: skill-backup\<provider>\fallout4-forge. Older stamped copies
-      # (<provider>-yyyyMMdd-HHmmss, matched exactly so .kimi never takes .kimi-code's) are pruned.
-      $provider = Split-Path (Split-Path $t -Parent) -Leaf
-      $backupRoot = Join-Path $forgeHome 'skill-backup'
-      $backup = Join-Path $backupRoot $provider
-      if (Test-Path $backupRoot) {
-        $stamped = '^' + [regex]::Escape($provider) + '-\d{8}-\d{6}$'
-        Get-ChildItem -Path $backupRoot -Directory | Where-Object { $_.Name -match $stamped } | Remove-Item -Recurse -Force
-      }
-      if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
-      New-Item -ItemType Directory -Force -Path $backup | Out-Null
-      Copy-Item -Recurse -Force $dest $backup
-      Remove-Item -Recurse -Force $dest
-    }
+    if (Test-Path $dest) { Move-SkillToBackup $dest $backupRoot }
     Copy-Item -Recurse $skillSrc $dest
     Write-Host "skill: $dest"
   }

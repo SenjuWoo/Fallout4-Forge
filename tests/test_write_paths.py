@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import zipfile
@@ -551,6 +552,25 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertEqual(value(), ("%USERPROFILE%\\bin;C:\\x", winreg.REG_EXPAND_SZ))
         r = self.run_fn("Uninstall.ps1", f"if (Update-UserPath -Remove 'C:\\absent' -SubKey '{sub}') {{ exit 5 }}")
         self.assertEqual(r.returncode, 0, "absent entry: no write")
+
+    def test_6_skill_backup_moves_the_folder_and_never_follows_a_link(self):
+        import _winapi
+        tmp = Path(tempfile.mkdtemp(prefix="f4f-skill-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        backup, skill = tmp / "skill-backup", tmp / ".codex" / "skills" / "fallout4-forge"
+        write(skill / "SKILL.md", "old")
+        write(backup / ".codex-20260101-000000" / "SKILL.md", "stamped")
+        r = self.run_fn("Install.ps1", f"Move-SkillToBackup '{skill}' '{backup}'")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertFalse(skill.exists())
+        self.assertEqual([p.name for p in backup.iterdir()], [".codex"])
+        self.assertEqual((backup / ".codex" / "fallout4-forge" / "SKILL.md").read_text(), "old")
+        source = write(tmp / "source" / "SKILL.md", "linked")
+        _winapi.CreateJunction(str(source.parent), str(skill))
+        r = self.run_fn("Install.ps1", f"Move-SkillToBackup '{skill}' '{backup}'")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertFalse(os.path.lexists(skill))
+        self.assertEqual(source.read_text(), "linked")
 
     def test_6_remove_home_names_live_receipts(self):
         tmp = Path(os.environ.get("TEMP", ".")) / f"f4f-ps-{os.getpid()}"

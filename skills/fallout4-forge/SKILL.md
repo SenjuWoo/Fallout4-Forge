@@ -5,7 +5,7 @@ description: Make, edit, patch, check, package and ship Fallout 4 mods with the 
 
 # Fallout 4 Forge
 
-Version: 0.5.0
+Version: 0.5.1
 
 Every command prints JSON (`--json` accepted). Exit 0 ok, 1 findings, 2 named failure (read `fix`, `next`), 3 forge bug.
 
@@ -24,6 +24,8 @@ Every command prints JSON (`--json` accepted). Exit 0 ok, 1 findings, 2 named fa
   `records` refreshes the project's plugin/ YAML tree (the source of truth).
 - `f4forge build` (plugin, scripts, materials, textures, voice) -> `f4forge check` -> `f4forge package` -> `f4forge validate <zip>`.
 - Assets: `tex convert|inspect`, `material show|build`, `nif info|refs`, `mesh import|export`, `audio voice|encode|lip`, `ba2 pack|list`.
+- A mesh is judged from every side: `eyeproof model FILE.glb` (starter bundle, when installed) on the exported
+  mesh; .blend and .fbx work too, a .nif goes through `mesh import` first.
 - Frameworks: `mcm <folder>`, `validate-config <ini|json|xml>`, `native new|build`.
 - Look up: `nexus mod <id>`, `nexus find <name>`, `loadorder`, `conflicts`, `logs`, `explain "<error>"`, `game`.
 

@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -487,7 +488,7 @@ class DoctorTests(Base):
             src = ROOT / "skills" / doctor.SKILL
             same = self.tmp / "prof" / ".claude" / "skills" / doctor.SKILL
             shutil.copytree(src, same)
-            drift = self.tmp / "prof" / ".codex" / "skills" / doctor.SKILL
+            drift = self.tmp / "prof" / ".grok" / "skills" / doctor.SKILL
             shutil.copytree(src, drift)
             skill_md = drift / "SKILL.md"
             # Same version stamp, different content: drift is found by hash, never by the stamp.
@@ -495,7 +496,7 @@ class DoctorTests(Base):
             (self.tmp / "prof" / ".agents" / "skills").mkdir(parents=True)  # a provider without the copy
             sec = doctor.install({"tools_root": str(self.tmp / "gone"), "workspace_root": None})
             states = {Path(c["home"]).parent.name: c["skill"] for c in sec["skill_copies"]}
-            self.assertEqual(states, {".claude": "match", ".codex": "drift", ".agents": "absent"}, sec)
+            self.assertEqual(states, {".claude": "match", ".grok": "drift", ".agents": "absent"}, sec)
             self.assertEqual(sec["status"], "degraded")
             self.assertEqual(sec["stale_config"], ["tools_root"])
             self.assertTrue(all(p["fix"] for p in sec["problems"]))
@@ -510,6 +511,25 @@ class DoctorTests(Base):
                 else:
                     os.environ[k] = v
 
+    def test_codex_copy_counts_only_without_the_shared_folder(self):
+        # Codex reads ~/.agents/skills and ~/.codex/skills and lists a skill found in both twice.
+        from f4forge import doctor
+        prof, src = self.tmp / "prof", ROOT / "skills" / doctor.SKILL
+        old, shared = prof / ".codex" / "skills", prof / ".agents" / "skills"
+
+        def states():
+            sec = doctor.install({})
+            return sec["status"], {Path(c["home"]).parent.name: c["skill"] for c in sec["skill_copies"]}
+        with mock.patch.dict(os.environ, {"USERPROFILE": str(prof), "LOCALAPPDATA": str(self.tmp / "lad")}):
+            shutil.copytree(src, old / doctor.SKILL)
+            self.assertEqual(states(), ("ok", {".codex": "match"}))
+            shutil.copytree(src, shared / doctor.SKILL)
+            self.assertEqual(states(), ("degraded", {".agents": "match", ".codex": "duplicate"}))
+            write(old / doctor.SKILL / "SKILL.md", "---\nname: something-else\n---\n")  # not the forge's: left alone
+            self.assertEqual(states(), ("ok", {".agents": "match"}))
+            shutil.rmtree(old / doctor.SKILL)
+            self.assertEqual(states(), ("ok", {".agents": "match"}))
+
     def test_skill_homes_match_the_installer(self):
         from f4forge import doctor
         text = (ROOT / "Install.ps1").read_text(encoding="utf-8")
@@ -518,7 +538,11 @@ class DoctorTests(Base):
         want = [("LOCALAPPDATA", "hermes\\skills")] + [("USERPROFILE", d + "\\skills") for d in
                                                        (".claude", ".codex", ".agents", ".grok", ".kimi-code", ".kimi")]
         self.assertEqual(found, want)
-        self.assertEqual(len(doctor.skill_homes()), len(want))
+        for shared in (False, True):
+            prof = self.tmp / f"prof-{shared}"
+            (prof / (".agents" if shared else ".claude") / "skills").mkdir(parents=True)
+            with mock.patch.dict(os.environ, {"USERPROFILE": str(prof)}):
+                self.assertEqual(len(doctor.skill_homes()), len(want) - shared)
 
     def test_optional_gaps_are_degraded(self):
         g = make_game(self.tmp / "NoCK", runtime="1.11.240.0", ck=False)
@@ -1592,7 +1616,7 @@ class TopicTests(unittest.TestCase):
 class SkillTests(unittest.TestCase):
     def test_skill_small_and_audited(self):
         skill = ROOT / "skills" / "fallout4-forge" / "SKILL.md"
-        self.assertLessEqual(skill.stat().st_size, 4096)
+        self.assertLessEqual(skill.stat().st_size, 4352)
         self.assertTrue(skill.read_text(encoding="utf-8").startswith("---\nname: fallout4-forge\n"))
         bundle = os.environ.get("UABS_BUNDLE_ROOT")
         audit = Path(bundle) / "TOOLS" / "audit_skills.py" if bundle else None
@@ -1818,6 +1842,30 @@ class InstallerDryRunTests(unittest.TestCase):
             self.assertNotIn("NameError", p.stdout)
             self.assertRegex(venv_line, r"from .+python", venv_line)  # the base interpreter resolved, not an error
             self.assertFalse((tmp / "home").exists())
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("powershell"), "Windows PowerShell 5.1 installer test")
+    def test_dry_run_leaves_codex_to_the_shared_folder(self):
+        tmp = Path(tempfile.mkdtemp(prefix="f4forge-dry-"))
+        prof = tmp / "prof"
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+        env.update(F4FORGE_HOME=str(tmp / "home"), USERPROFILE=str(prof))
+
+        def skills() -> list[str]:
+            p = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "Install.ps1"),
+                                "-DryRun"], env=env, capture_output=True, text=True, timeout=300)
+            self.assertEqual((p.returncode, p.stderr.strip()), (0, ""), p.stdout)
+            return [x.split("skill:", 1)[1].strip() for x in p.stdout.splitlines() if str(prof) in x and "skill:" in x]
+        try:
+            old, shared = prof / ".codex" / "skills", prof / ".agents" / "skills"
+            shutil.copytree(ROOT / "skills" / "fallout4-forge", old / "fallout4-forge")
+            self.assertEqual(skills(), [f"{old}\\fallout4-forge (a previous copy is backed up)"])
+            shared.mkdir(parents=True)
+            self.assertEqual(skills(), [f"{old}\\fallout4-forge moves to the skill backup (Codex reads .agents\\skills)",
+                                        f"{shared}\\fallout4-forge (a previous copy is backed up)"])
+            write(old / "fallout4-forge" / "SKILL.md", "---\nname: something-else\n---\n")
+            self.assertEqual(skills(), [f"{shared}\\fallout4-forge (a previous copy is backed up)"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

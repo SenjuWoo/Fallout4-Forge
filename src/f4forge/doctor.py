@@ -8,6 +8,7 @@ longer exists is `degraded`, a named warning with its fix.
 from __future__ import annotations
 
 import platform
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -122,11 +123,28 @@ SKILL = "fallout4-forge"
 
 
 def skill_homes() -> list[Path]:
-    """Where Install.ps1 copies the skill: the same provider list, in the same order (a test keeps them equal)."""
+    """Where Install.ps1 copies the skill: the same provider list, in the same order (a test keeps them equal).
+
+    Codex reads ~/.agents/skills as well as its older ~/.codex/skills and lists a skill found in both twice, so the
+    older folder counts only where the shared one does not exist."""
     import os
-    lad, prof = os.environ.get("LOCALAPPDATA", ""), os.environ.get("USERPROFILE") or str(Path.home())
-    return [Path(lad) / "hermes" / "skills"] + [Path(prof) / d / "skills" for d in
-                                                (".claude", ".codex", ".agents", ".grok", ".kimi-code", ".kimi")]
+    lad, prof = os.environ.get("LOCALAPPDATA", ""), Path(os.environ.get("USERPROFILE") or str(Path.home()))
+    shared = (prof / ".agents" / "skills").is_dir()
+    return [Path(lad) / "hermes" / "skills"] + [prof / d / "skills" for d in
+                                                (".claude", ".codex", ".agents", ".grok", ".kimi-code", ".kimi")
+                                                if not (shared and d == ".codex")]
+
+
+def codex_duplicate() -> Path | None:
+    """The copy an earlier install left in ~/.codex/skills while ~/.agents/skills exists, by the installer's rule."""
+    import os
+    prof = Path(os.environ.get("USERPROFILE") or str(Path.home()))
+    old, shared = prof / ".codex" / "skills", prof / ".agents" / "skills"
+    md = old / SKILL / "SKILL.md"
+    if not (shared.is_dir() and md.is_file()) or os.path.samefile(old, shared):
+        return None
+    ours = re.search(rf"^name:\s*{SKILL}\s*$", md.read_text(encoding="utf-8", errors="replace"), re.M)
+    return md.parent if ours else None
 
 
 def tree_hash(folder: Path) -> str | None:
@@ -159,6 +177,11 @@ def install(cfg: dict | None = None) -> dict:
                 problems.append({"problem": f"installed skill {state}: {h / SKILL} "
                                             f"{'differs from' if got else 'is missing next to'} the source skill",
                                  "fix": "run Install.ps1 from the forge checkout (it copies the skill into every AI tool found)"})
+    dup = codex_duplicate()
+    if dup:
+        copies.append({"home": str(dup.parent), "skill": "duplicate"})
+        problems.append({"problem": f"Codex lists the skill twice: {dup} is a second copy next to the one in .agents/skills",
+                         "fix": "run Install.ps1 from the forge checkout (it moves the older copy to the skill backup)"})
     stale = []
     for key in ("tools_root", "workspace_root", "game_root"):
         val = cfg.get(key)
