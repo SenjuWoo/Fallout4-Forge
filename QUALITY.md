@@ -5,7 +5,7 @@ tasks are finished; this file says whether the result is good. Re-assess after
 every release or any change that touches what is scored here.
 
 Version: 0.5.2
-Commit: 8b2b9cb142cb
+Commit: 28398545fda2
 Date: 2026-12-29
 Assessor: maintainer pass; 0.5.1 changes the installer, the doctor and one skill line, everything else stands as assessed on 0.5.0 (used the forge as a new agent would, ran the suite and the gate); not an independent reviewer
 Verdict: solid

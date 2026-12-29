@@ -8,10 +8,10 @@ Latest change, 0.5.2 (2026-12-29): see the top of `CHANGELOG.md`; evidence in `Q
 - This checkout is the live install (DECISIONS D2): a change here is live at once; the installed skill copies and the
   records worker follow with `Install.ps1`.
 
-## Last known good (0.5.1, 2026-12-23)
+## Last known good (0.5.2, 2026-12-29)
 
-- 49e87b7: `f4forge verify --quick` without failures and the installer, doctor and skill test classes passed locally; the
-  full suite runs in CI on the release commit.
+- `v0.5.2` on 2839854: CI 52636494437, CodeQL 52636493295, release run 52637323924 green, 0 alerts; zip sha256
+  `ff5eb9f4…` attested and rebuilt byte-identical; installed, `doctor` exit 0.
 - 0.5.0 full gate (067854a, 2026-12-22): `f4forge verify` without failures.
 - Proven by running: one project with nine kinds from `new` to a validated zip; `tex convert` keeps the pixel values of
   tagged PNGs; the records worker built from this source, `records validate` with engine-created records; `logs` on a
