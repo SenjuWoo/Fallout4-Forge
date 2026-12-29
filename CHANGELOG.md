@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2 - 2026-12-29
+
+- Fixed: `records patch` built an override from the record's first version instead of the one that wins in your load order, and so dropped the edits of other mods. It now reads the whole load order for plans with an override, as `records override` does.
+
 ## 0.5.1 - 2026-12-23
 
 Codex lists the skill once.

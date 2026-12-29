@@ -2085,6 +2085,19 @@ class PatchPlanTests(Base):
         code, out = run_cli("records", "patch", str(plan_file), "--check")
         self.assertEqual((code, out["ok"]), (1, False))
 
+    def test_an_override_plan_reads_the_whole_load_order(self):
+        from unittest import mock
+        from f4forge import patchplan, records
+        asked = []
+        plans = {"override": {"op": "override", "formkey": "004822:Fallout4.esm", "set": {"BaseDamage": 24}},
+                 "new": {"op": "new", "type": "KYWD", "edid": "X"}}
+        for name, op in plans.items():
+            plan = write(self.tmp / f"{name}.json", json.dumps({"schema": patchplan.SCHEMA, "operations": [op]}))
+            with mock.patch.object(records, "base_request", side_effect=lambda root, plugins: asked.append(plugins) or {}), \
+                    mock.patch.object(records, "call", return_value={"ok": True}):
+                run_cli("records", "patch", str(plan), "--target", str(self.tmp / "Out.esp"), "--no-validate")
+        self.assertEqual(asked[0], None, "the winning record was not looked for")
+
     def test_patch_target_never_in_data(self):
         from f4forge import patchplan
         plan = write(self.tmp / "p.json", json.dumps({"schema": patchplan.SCHEMA, "operations": [

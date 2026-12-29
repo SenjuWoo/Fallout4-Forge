@@ -1,6 +1,8 @@
 # STATE - Fallout 4 Forge
 
-- Version: 0.5.1. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT); the latest release is the
+Latest change, 0.5.2 (2026-12-29): see the top of `CHANGELOG.md`; evidence in `QUALITY.md`. The open rows of the audit of that day are in the bundle's `PLAN.md` (T01).
+
+- Version: 0.5.2. Public repository https://github.com/SenjuWoo/Fallout4-Forge (MIT); the latest release is the
   newest `v` tag (`gh release list`).
 - Open work: PLAN.md. Release path: docs/RELEASE.md. Agent contract: AGENTS.md.
 - This checkout is the live install (DECISIONS D2): a change here is live at once; the installed skill copies and the

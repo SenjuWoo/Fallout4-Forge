@@ -403,7 +403,9 @@ def _records_patch(args, game_root, plugins):
     else:
         target, _ = _project_plugin_target(args)
     _guard_patch_target(target, game_root)
-    if plugins is None:
+    if plugins is None and not any(op.get("op") == "override" for op in plan["operations"]):
+        # New records need only the plugins they name. An override copies the winning record, and
+        # which one wins only the whole load order knows.
         plugins = [n for n in patchplan.plugins_named(plan) if n.lower() != target.name.lower()]
     if plugins and target.is_file():
         # An existing target keeps its masters; the worker needs all of them in the load order (--plugins too).
